@@ -1,10 +1,13 @@
+use crate::message_log::{ChatMessage, MessageLog, ToolCallRecord};
 use crate::openai_shared::{
-    agent_output_to_sdk, build_agent_loop, tools_json_from_tool_set, NoOpExecutor, ToolSetExecutor,
+    NoOpExecutor, ToolSetExecutor, agent_output_to_sdk, build_agent_loop, tools_json_from_tool_set,
 };
 use crate::tools::ToolSet;
 use crate::{Backend, Error, Output, TokenUsage};
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const API_URL: &str = "https://chatgpt.com/backend-api/codex/responses";
@@ -61,9 +64,7 @@ struct ResponsesApiResponse {
 #[serde(tag = "type")]
 enum OutputItem {
     #[serde(rename = "message")]
-    Message {
-        content: Vec<ContentPart>,
-    },
+    Message { content: Vec<ContentPart> },
     #[serde(rename = "function_call")]
     FunctionCall {
         call_id: String,
@@ -242,7 +243,10 @@ impl Codex {
             .body(body)
             .send()
             .await
-            .map_err(|e| Error::Api { status: 0, body: e.to_string() })?;
+            .map_err(|e| Error::Api {
+                status: 0,
+                body: e.to_string(),
+            })?;
         if !resp.status().is_success() {
             let status = resp.status().as_u16();
             let body = resp.text().await.unwrap_or_default();
@@ -276,11 +280,10 @@ fn now_millis() -> u64 {
 fn write_file_0600(path: &std::path::Path, content: &str) -> Result<(), Error> {
     use std::io::Write;
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| Error::Parse(format!("create dir: {e}")))?;
+        std::fs::create_dir_all(parent).map_err(|e| Error::Parse(format!("create dir: {e}")))?;
     }
-    let mut file = std::fs::File::create(path)
-        .map_err(|e| Error::Parse(format!("create auth file: {e}")))?;
+    let mut file =
+        std::fs::File::create(path).map_err(|e| Error::Parse(format!("create auth file: {e}")))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -306,7 +309,9 @@ async fn parse_sse_response(resp: reqwest::Response) -> Result<ResponsesApiRespo
             return Ok(parsed);
         }
     }
-    Err(Error::Parse("no response.completed event in SSE stream".into()))
+    Err(Error::Parse(
+        "no response.completed event in SSE stream".into(),
+    ))
 }
 
 fn try_parse_completed(data: &str) -> Option<ResponsesApiResponse> {
@@ -333,7 +338,10 @@ fn chat_message_to_input(msg: &llm_agent::ChatMessage) -> Vec<InputItem> {
         "system" => vec![],
         "user" => {
             let content = msg.content.clone().unwrap_or_default();
-            vec![InputItem::Message { role: "user".into(), content }]
+            vec![InputItem::Message {
+                role: "user".into(),
+                content,
+            }]
         }
         "assistant" => assistant_msg_to_input(msg),
         "tool" => {
@@ -369,10 +377,7 @@ fn assistant_msg_to_input(msg: &llm_agent::ChatMessage) -> Vec<InputItem> {
 
 fn tools_from_chat_json(tools: Option<&serde_json::Value>) -> Option<Vec<ResponsesToolDef>> {
     let arr = tools?.as_array()?;
-    let defs: Vec<ResponsesToolDef> = arr
-        .iter()
-        .filter_map(chat_tool_json_to_responses)
-        .collect();
+    let defs: Vec<ResponsesToolDef> = arr.iter().filter_map(chat_tool_json_to_responses).collect();
     if defs.is_empty() { None } else { Some(defs) }
 }
 
@@ -383,7 +388,10 @@ fn chat_tool_json_to_responses(v: &serde_json::Value) -> Option<ResponsesToolDef
         tool_type: "function".into(),
         name: func.get("name")?.as_str()?.to_string(),
         description: func.get("description")?.as_str()?.to_string(),
-        parameters: func.get("parameters").cloned().unwrap_or(serde_json::json!({})),
+        parameters: func
+            .get("parameters")
+            .cloned()
+            .unwrap_or(serde_json::json!({})),
     })
 }
 
@@ -401,15 +409,17 @@ fn output_items_to_parts(items: &[OutputItem]) -> Vec<llm_agent::Part> {
 
 fn output_item_to_parts(item: &OutputItem) -> Vec<llm_agent::Part> {
     match item {
-        OutputItem::Message { content } => {
-            content
-                .iter()
-                .map(|c| match c {
-                    ContentPart::OutputText { text } => llm_agent::Part::Text(text.clone()),
-                })
-                .collect()
-        }
-        OutputItem::FunctionCall { call_id, name, arguments } => {
+        OutputItem::Message { content } => content
+            .iter()
+            .map(|c| match c {
+                ContentPart::OutputText { text } => llm_agent::Part::Text(text.clone()),
+            })
+            .collect(),
+        OutputItem::FunctionCall {
+            call_id,
+            name,
+            arguments,
+        } => {
             vec![llm_agent::Part::ToolUse(llm_agent::ToolCall {
                 id: call_id.clone(),
                 call_type: "function".into(),
@@ -423,7 +433,9 @@ fn output_item_to_parts(item: &OutputItem) -> Vec<llm_agent::Part> {
 }
 
 fn has_tool_calls(items: &[OutputItem]) -> bool {
-    items.iter().any(|i| matches!(i, OutputItem::FunctionCall { .. }))
+    items
+        .iter()
+        .any(|i| matches!(i, OutputItem::FunctionCall { .. }))
 }
 
 // --- HTTP transport ---
@@ -458,10 +470,14 @@ impl Codex {
             Some(dur) => tokio::time::timeout(dur, future)
                 .await
                 .map_err(|_| Error::Timeout)?
-                .map_err(|e| Error::Api { status: 0, body: e.to_string() })?,
-            None => future
-                .await
-                .map_err(|e| Error::Api { status: 0, body: e.to_string() })?,
+                .map_err(|e| Error::Api {
+                    status: 0,
+                    body: e.to_string(),
+                })?,
+            None => future.await.map_err(|e| Error::Api {
+                status: 0,
+                body: e.to_string(),
+            })?,
         };
         let status = resp.status().as_u16();
         if !resp.status().is_success() {
@@ -516,7 +532,10 @@ impl llm_agent::ChatClient for Codex {
             reasoning_tokens: 0,
         };
         Ok((
-            llm_agent::Response { parts, finish_reason: finish_reason.to_string() },
+            llm_agent::Response {
+                parts,
+                finish_reason: finish_reason.to_string(),
+            },
             agent_usage,
         ))
     }
@@ -525,11 +544,129 @@ impl llm_agent::ChatClient for Codex {
 // --- Backend impl using AgentLoop ---
 
 async fn run_agent<C: llm_agent::ChatClient, T: llm_agent::ToolExecutor>(
-    c: &C, ex: T, turns: u32, sp: Option<&str>,
-    tj: Option<serde_json::Value>, obs: impl llm_agent::TurnObserver, prompt: &str,
+    c: &C,
+    ex: T,
+    turns: u32,
+    sp: Option<&str>,
+    tj: Option<serde_json::Value>,
+    obs: impl llm_agent::TurnObserver,
+    prompt: &str,
 ) -> Result<Output, Error> {
     let agent = build_agent_loop(c, ex, turns, sp, tj).with_observer(obs);
-    agent.run(prompt).await.map(agent_output_to_sdk).map_err(|e| Error::Parse(e.to_string()))
+    agent
+        .run(prompt)
+        .await
+        .map(agent_output_to_sdk)
+        .map_err(|e| Error::Parse(e.to_string()))
+}
+
+fn push_user_message(log: &mut MessageLog, prompt: &str) {
+    log.push(ChatMessage {
+        role: "user".into(),
+        content: Some(prompt.into()),
+        tool_calls: None,
+        tool_call_id: None,
+        timestamp: crate::session::now_utc(),
+    });
+}
+
+fn append_response_message(log: &mut MessageLog, response: &llm_agent::Response) {
+    let content = response.text();
+    let tool_calls: Vec<ToolCallRecord> = response
+        .tool_calls()
+        .into_iter()
+        .map(|tc| ToolCallRecord {
+            id: tc.id.clone(),
+            name: tc.function.name.clone(),
+            arguments: tc.function.arguments.clone(),
+        })
+        .collect();
+
+    if content.is_none() && tool_calls.is_empty() {
+        return;
+    }
+
+    log.push(ChatMessage {
+        role: "assistant".into(),
+        content,
+        tool_calls: (!tool_calls.is_empty()).then_some(tool_calls),
+        tool_call_id: None,
+        timestamp: crate::session::now_utc(),
+    });
+}
+
+fn append_tool_result(log: &mut MessageLog, tool_call_id: Option<&str>, output: String) {
+    log.push(ChatMessage {
+        role: "tool".into(),
+        content: Some(output),
+        tool_calls: None,
+        tool_call_id: tool_call_id.map(str::to_string),
+        timestamp: crate::session::now_utc(),
+    });
+}
+
+#[derive(Clone)]
+struct PendingToolCall {
+    id: String,
+    name: String,
+    arguments: String,
+}
+
+#[derive(Clone)]
+struct CodexLogState {
+    log: Arc<Mutex<MessageLog>>,
+    pending: Arc<Mutex<VecDeque<PendingToolCall>>>,
+}
+
+struct CodexLogObserver {
+    state: CodexLogState,
+}
+
+impl llm_agent::TurnObserver for CodexLogObserver {
+    fn on_turn(&self, _turn: u32, response: &llm_agent::Response, _usage: &llm_agent::Usage) {
+        if let Ok(mut log) = self.state.log.lock() {
+            append_response_message(&mut log, response);
+        }
+        if let Ok(mut pending) = self.state.pending.lock() {
+            pending.extend(response.tool_calls().into_iter().map(|tc| PendingToolCall {
+                id: tc.id.clone(),
+                name: tc.function.name.clone(),
+                arguments: tc.function.arguments.clone(),
+            }));
+        }
+    }
+}
+
+struct LoggingToolExecutor<'a> {
+    tool_set: &'a ToolSet,
+    state: CodexLogState,
+}
+
+#[async_trait::async_trait]
+impl llm_agent::ToolExecutor for LoggingToolExecutor<'_> {
+    async fn execute(&self, name: &str, arguments: &str) -> String {
+        let call = crate::tools::ToolCall {
+            id: String::new(),
+            name: name.to_string(),
+            arguments: arguments.to_string(),
+        };
+        let result = self.tool_set.execute(&call).await;
+        let tool_call_id = self.state.pending.lock().ok().and_then(|mut pending| {
+            pending
+                .iter()
+                .position(|call| call.name == name && call.arguments == arguments)
+                .and_then(|idx| pending.remove(idx))
+                .map(|call| call.id)
+        });
+        if let Ok(mut log) = self.state.log.lock() {
+            append_tool_result(&mut log, tool_call_id.as_deref(), result.clone());
+        }
+        result
+    }
+
+    fn supports_parallel(&self, tool_name: &str) -> bool {
+        self.tool_set.supports_parallel(tool_name)
+    }
 }
 
 #[async_trait::async_trait]
@@ -540,12 +677,80 @@ impl Backend for Codex {
 }
 
 impl Codex {
-    pub async fn complete_observed(&self, prompt: &str, obs: impl llm_agent::TurnObserver) -> Result<Output, Error> {
+    pub async fn complete_with_log(
+        &self,
+        prompt: &str,
+        log: Arc<Mutex<MessageLog>>,
+    ) -> Result<Output, Error> {
+        if let Ok(mut guard) = log.lock() {
+            push_user_message(&mut guard, prompt);
+        }
+
+        let state = CodexLogState {
+            log,
+            pending: Arc::new(Mutex::new(VecDeque::new())),
+        };
+        let observer = CodexLogObserver {
+            state: state.clone(),
+        };
+
         let tj = self.tool_set.as_ref().map(tools_json_from_tool_set);
         if let Some(ts) = &self.tool_set {
-            run_agent(self, ToolSetExecutor { tool_set: ts }, self.max_turns, self.system_prompt.as_deref(), tj, obs, prompt).await
+            run_agent(
+                self,
+                LoggingToolExecutor {
+                    tool_set: ts,
+                    state,
+                },
+                self.max_turns,
+                self.system_prompt.as_deref(),
+                tj,
+                observer,
+                prompt,
+            )
+            .await
         } else {
-            run_agent(self, NoOpExecutor, 1, self.system_prompt.as_deref(), None, obs, prompt).await
+            run_agent(
+                self,
+                NoOpExecutor,
+                1,
+                self.system_prompt.as_deref(),
+                None,
+                observer,
+                prompt,
+            )
+            .await
+        }
+    }
+
+    pub async fn complete_observed(
+        &self,
+        prompt: &str,
+        obs: impl llm_agent::TurnObserver,
+    ) -> Result<Output, Error> {
+        let tj = self.tool_set.as_ref().map(tools_json_from_tool_set);
+        if let Some(ts) = &self.tool_set {
+            run_agent(
+                self,
+                ToolSetExecutor { tool_set: ts },
+                self.max_turns,
+                self.system_prompt.as_deref(),
+                tj,
+                obs,
+                prompt,
+            )
+            .await
+        } else {
+            run_agent(
+                self,
+                NoOpExecutor,
+                1,
+                self.system_prompt.as_deref(),
+                None,
+                obs,
+                prompt,
+            )
+            .await
         }
     }
 }
@@ -553,6 +758,16 @@ impl Codex {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn temp_dir(prefix: &str) -> PathBuf {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("{prefix}-{unique}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
 
     #[test]
     fn builder_defaults() {
@@ -612,14 +827,21 @@ mod tests {
     #[test]
     fn extract_instructions_from_messages() {
         let system_msg = llm_agent::ChatMessage {
-            role: "system".into(), content: Some("Custom".into()),
-            tool_calls: None, tool_call_id: None,
+            role: "system".into(),
+            content: Some("Custom".into()),
+            tool_calls: None,
+            tool_call_id: None,
         };
         let user_msg = llm_agent::ChatMessage {
-            role: "user".into(), content: Some("hello".into()),
-            tool_calls: None, tool_call_id: None,
+            role: "user".into(),
+            content: Some("hello".into()),
+            tool_calls: None,
+            tool_call_id: None,
         };
-        assert_eq!(extract_instructions(&[system_msg, user_msg.clone()]), "Custom");
+        assert_eq!(
+            extract_instructions(&[system_msg, user_msg.clone()]),
+            "Custom"
+        );
         assert_eq!(extract_instructions(&[user_msg]), DEFAULT_INSTRUCTIONS);
     }
 
@@ -713,7 +935,9 @@ mod tests {
     #[test]
     fn output_item_text_to_parts() {
         let items = vec![OutputItem::Message {
-            content: vec![ContentPart::OutputText { text: "Hello".into() }],
+            content: vec![ContentPart::OutputText {
+                text: "Hello".into(),
+            }],
         }];
         let parts = output_items_to_parts(&items);
         assert_eq!(parts.len(), 1);
@@ -737,5 +961,52 @@ mod tests {
             _ => panic!("expected ToolUse"),
         }
         assert!(has_tool_calls(&items));
+    }
+
+    #[test]
+    fn append_response_message_records_tool_calls() {
+        let dir = temp_dir("codex-msglog");
+        let mut log = MessageLog::load(&dir, "codex");
+        let response = llm_agent::Response {
+            parts: vec![
+                llm_agent::Part::Text("Checking".into()),
+                llm_agent::Part::ToolUse(llm_agent::ToolCall {
+                    id: "call_1".into(),
+                    call_type: "function".into(),
+                    function: llm_agent::FunctionCall {
+                        name: "Bash".into(),
+                        arguments: r#"{"command":"pwd"}"#.into(),
+                    },
+                }),
+            ],
+            finish_reason: "tool_calls".into(),
+        };
+
+        append_response_message(&mut log, &response);
+
+        assert_eq!(log.messages().len(), 1);
+        assert_eq!(log.messages()[0].role, "assistant");
+        assert_eq!(log.messages()[0].content.as_deref(), Some("Checking"));
+        assert_eq!(
+            log.messages()[0].tool_calls.as_ref().unwrap()[0].name,
+            "Bash"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn append_tool_result_records_tool_output() {
+        let dir = temp_dir("codex-tool-msglog");
+        let mut log = MessageLog::load(&dir, "codex");
+
+        append_tool_result(&mut log, Some("call_1"), "ok".into());
+
+        assert_eq!(log.messages().len(), 1);
+        assert_eq!(log.messages()[0].role, "tool");
+        assert_eq!(log.messages()[0].tool_call_id.as_deref(), Some("call_1"));
+        assert_eq!(log.messages()[0].content.as_deref(), Some("ok"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
