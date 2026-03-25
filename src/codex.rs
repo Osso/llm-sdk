@@ -90,7 +90,7 @@ struct ResponsesUsage {
 
 // --- Auth types ---
 
-/// Codex auth.json format (~/.codex/llm-mcp-auth.json)
+/// Codex auth.json format (~/.codex/auth.json)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct AuthFile {
     tokens: Option<AuthFileTokens>,
@@ -140,7 +140,7 @@ impl Codex {
     pub fn new(model: impl Into<String>) -> Self {
         let auth_path = dirs::home_dir()
             .unwrap_or_else(|| PathBuf::from("/tmp"))
-            .join(".codex/llm-mcp-auth.json");
+            .join(".codex/auth.json");
         Self {
             client: reqwest::Client::new(),
             model: model.into(),
