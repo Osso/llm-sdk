@@ -132,7 +132,8 @@ impl Session {
     }
 
     async fn try_complete(&mut self, base: &Claude, prompt: &str) -> Result<Output, Error> {
-        let claude = build_claude_for_session(base, &self.session_id, self.created, &self.system_prompt);
+        let claude =
+            build_claude_for_session(base, &self.session_id, self.created, &self.system_prompt);
         let data_dir = self.data_dir();
         append_log(
             &data_dir,

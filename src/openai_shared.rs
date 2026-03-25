@@ -170,7 +170,13 @@ pub(crate) fn parse_chat_response(
         }
         "tool_calls".to_string()
     };
-    Ok((llm_agent::Response { parts, finish_reason }, agent_usage))
+    Ok((
+        llm_agent::Response {
+            parts,
+            finish_reason,
+        },
+        agent_usage,
+    ))
 }
 
 // --- AgentLoop helpers ---

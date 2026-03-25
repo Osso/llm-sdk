@@ -1,7 +1,6 @@
 use crate::openai_shared::{
-    agent_msg_to_api, agent_output_to_sdk, build_agent_loop,
-    parse_chat_response, tools_json_from_tool_set, ApiRequest, ApiResponse, ApiToolDef, Message,
-    NoOpExecutor, ToolSetExecutor,
+    ApiRequest, ApiResponse, ApiToolDef, Message, NoOpExecutor, ToolSetExecutor, agent_msg_to_api,
+    agent_output_to_sdk, build_agent_loop, parse_chat_response, tools_json_from_tool_set,
 };
 use crate::tools::ToolSet;
 use crate::{Backend, Error, Output, TokenUsage};
@@ -97,8 +96,14 @@ impl OpenAI {
             Some(dur) => tokio::time::timeout(dur, future)
                 .await
                 .map_err(|_| Error::Timeout)?
-                .map_err(|e| Error::Api { status: 0, body: e.to_string() })?,
-            None => future.await.map_err(|e| Error::Api { status: 0, body: e.to_string() })?,
+                .map_err(|e| Error::Api {
+                    status: 0,
+                    body: e.to_string(),
+                })?,
+            None => future.await.map_err(|e| Error::Api {
+                status: 0,
+                body: e.to_string(),
+            })?,
         };
         let status = resp.status().as_u16();
         if !resp.status().is_success() {
@@ -153,19 +158,24 @@ impl Backend for OpenAI {
             Some(ts) => {
                 let executor = ToolSetExecutor { tool_set: ts };
                 let agent = build_agent_loop(
-                    self, executor, self.max_turns,
-                    self.system_prompt.as_deref(), tools_json,
+                    self,
+                    executor,
+                    self.max_turns,
+                    self.system_prompt.as_deref(),
+                    tools_json,
                 );
-                let output = agent.run(prompt).await
+                let output = agent
+                    .run(prompt)
+                    .await
                     .map_err(|e| Error::Parse(e.to_string()))?;
                 Ok(agent_output_to_sdk(output))
             }
             None => {
-                let agent = build_agent_loop(
-                    self, NoOpExecutor, 1,
-                    self.system_prompt.as_deref(), None,
-                );
-                let output = agent.run(prompt).await
+                let agent =
+                    build_agent_loop(self, NoOpExecutor, 1, self.system_prompt.as_deref(), None);
+                let output = agent
+                    .run(prompt)
+                    .await
                     .map_err(|e| Error::Parse(e.to_string()))?;
                 Ok(agent_output_to_sdk(output))
             }
@@ -176,7 +186,7 @@ impl Backend for OpenAI {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::openai_shared::{ApiUsage, ApiToolCall};
+    use crate::openai_shared::{ApiToolCall, ApiUsage};
 
     #[test]
     fn builder_defaults() {
@@ -203,7 +213,10 @@ mod tests {
 
     #[test]
     fn api_usage_conversion() {
-        let api = ApiUsage { prompt_tokens: 100, completion_tokens: 50 };
+        let api = ApiUsage {
+            prompt_tokens: 100,
+            completion_tokens: 50,
+        };
         let usage = crate::openai_shared::api_usage_to_token_usage(&api);
         assert_eq!(usage.input_tokens, 100);
         assert_eq!(usage.output_tokens, 50);

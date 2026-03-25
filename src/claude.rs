@@ -351,14 +351,24 @@ fn parse_stream_line(trimmed: &str) -> Option<StreamEvent> {
     match serde_json::from_str(trimmed) {
         Ok(e) => Some(e),
         Err(_) => {
-            tracing::trace!("skipping unparseable line: {}", &trimmed[..trimmed.len().min(200)]);
+            tracing::trace!(
+                "skipping unparseable line: {}",
+                &trimmed[..trimmed.len().min(200)]
+            );
             None
         }
     }
 }
 
 fn into_output(event: StreamEvent) -> Option<Result<Output, Error>> {
-    let StreamEvent::Result { result, session_id, is_error, total_cost_usd, usage } = event else {
+    let StreamEvent::Result {
+        result,
+        session_id,
+        is_error,
+        total_cost_usd,
+        usage,
+    } = event
+    else {
         return None;
     };
     if is_error {
@@ -377,7 +387,10 @@ fn result_error(result: Option<String>) -> Result<Output, Error> {
     if msg.contains("No conversation found") {
         return Err(Error::SessionExpired);
     }
-    Err(Error::ExitStatus { code: 1, stderr: msg })
+    Err(Error::ExitStatus {
+        code: 1,
+        stderr: msg,
+    })
 }
 
 fn convert_usage(u: StreamUsage) -> TokenUsage {
@@ -421,7 +434,10 @@ mod tests {
 
     #[test]
     fn into_output_none_for_non_result() {
-        let event = StreamEvent::System { session_id: None, subtype: Some("init".into()) };
+        let event = StreamEvent::System {
+            session_id: None,
+            subtype: Some("init".into()),
+        };
         assert!(into_output(event).is_none());
     }
 
@@ -495,7 +511,11 @@ mod tests {
     fn build_command_uses_stream_json() {
         let claude = Claude::with_binary(PathBuf::from("/usr/bin/claude"));
         let cmd = claude.build_command("hello");
-        let args: Vec<_> = cmd.as_std().get_args().map(|a| a.to_string_lossy().to_string()).collect();
+        let args: Vec<_> = cmd
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().to_string())
+            .collect();
         assert!(args.contains(&"stream-json".to_string()));
     }
 
@@ -505,18 +525,31 @@ mod tests {
         let cmd = claude.build_command("hello");
         let prog = cmd.as_std().get_program().to_string_lossy().to_string();
         assert_eq!(prog, "/usr/bin/claude");
-        let args: Vec<_> = cmd.as_std().get_args().map(|a| a.to_string_lossy().to_string()).collect();
+        let args: Vec<_> = cmd
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().to_string())
+            .collect();
         assert!(args.contains(&"hello".to_string()));
     }
 
     #[test]
     fn build_command_with_prefix() {
-        let claude = Claude::with_binary(PathBuf::from("/usr/bin/claude"))
-            .command_prefix(vec!["bwrap".into(), "--ro-bind".into(), "/".into(), "/".into(), "--".into()]);
+        let claude = Claude::with_binary(PathBuf::from("/usr/bin/claude")).command_prefix(vec![
+            "bwrap".into(),
+            "--ro-bind".into(),
+            "/".into(),
+            "/".into(),
+            "--".into(),
+        ]);
         let cmd = claude.build_command("hello");
         let prog = cmd.as_std().get_program().to_string_lossy().to_string();
         assert_eq!(prog, "bwrap");
-        let args: Vec<_> = cmd.as_std().get_args().map(|a| a.to_string_lossy().to_string()).collect();
+        let args: Vec<_> = cmd
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().to_string())
+            .collect();
         assert_eq!(args[0], "--ro-bind");
         assert_eq!(args[3], "--");
         assert_eq!(args[4], "/usr/bin/claude");

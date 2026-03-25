@@ -1,8 +1,8 @@
 use crate::message_log::{ChatMessage, MessageLog, ToolCallRecord};
 use crate::openai_shared::{
-    agent_msg_to_api, agent_output_to_sdk, api_usage_to_token_usage, build_agent_loop,
-    parse_chat_response, tool_defs_to_api, tools_json_from_tool_set, ApiResponse, ApiRequest,
-    ApiToolCall, ApiToolDef, ApiFunctionCall, Message, NoOpExecutor, ToolSetExecutor,
+    ApiFunctionCall, ApiRequest, ApiResponse, ApiToolCall, ApiToolDef, Message, NoOpExecutor,
+    ToolSetExecutor, agent_msg_to_api, agent_output_to_sdk, api_usage_to_token_usage,
+    build_agent_loop, parse_chat_response, tool_defs_to_api, tools_json_from_tool_set,
 };
 use crate::session::now_utc;
 use crate::tools::ToolSet;
@@ -121,8 +121,14 @@ impl OpenRouter {
             Some(dur) => tokio::time::timeout(dur, future)
                 .await
                 .map_err(|_| Error::Timeout)?
-                .map_err(|e| Error::Api { status: 0, body: e.to_string() })?,
-            None => future.await.map_err(|e| Error::Api { status: 0, body: e.to_string() })?,
+                .map_err(|e| Error::Api {
+                    status: 0,
+                    body: e.to_string(),
+                })?,
+            None => future.await.map_err(|e| Error::Api {
+                status: 0,
+                body: e.to_string(),
+            })?,
         };
         let status = resp.status().as_u16();
         if !resp.status().is_success() {
@@ -177,19 +183,24 @@ impl Backend for OpenRouter {
             Some(ts) => {
                 let executor = ToolSetExecutor { tool_set: ts };
                 let agent = build_agent_loop(
-                    self, executor, self.max_turns,
-                    self.system_prompt.as_deref(), tools_json,
+                    self,
+                    executor,
+                    self.max_turns,
+                    self.system_prompt.as_deref(),
+                    tools_json,
                 );
-                let output = agent.run(prompt).await
+                let output = agent
+                    .run(prompt)
+                    .await
                     .map_err(|e| Error::Parse(e.to_string()))?;
                 Ok(agent_output_to_sdk(output))
             }
             None => {
-                let agent = build_agent_loop(
-                    self, NoOpExecutor, 1,
-                    self.system_prompt.as_deref(), None,
-                );
-                let output = agent.run(prompt).await
+                let agent =
+                    build_agent_loop(self, NoOpExecutor, 1, self.system_prompt.as_deref(), None);
+                let output = agent
+                    .run(prompt)
+                    .await
                     .map_err(|e| Error::Parse(e.to_string()))?;
                 Ok(agent_output_to_sdk(output))
             }
@@ -279,17 +290,16 @@ enum ChatTurnResult {
 
 impl OpenRouter {
     /// Run the agentic completion loop, persisting every message to `log`.
-    pub async fn complete_chat(
-        &self,
-        log: &mut MessageLog,
-        prompt: &str,
-    ) -> Result<Output, Error> {
+    pub async fn complete_chat(&self, log: &mut MessageLog, prompt: &str) -> Result<Output, Error> {
         push_user_message(log, prompt);
         let api_tools = self.tool_set.as_ref().map(tool_defs_to_api);
         let mut total_usage = TokenUsage::default();
 
         for turn in 0..self.max_turns {
-            match self.run_chat_turn(log, &api_tools, &mut total_usage, turn).await? {
+            match self
+                .run_chat_turn(log, &api_tools, &mut total_usage, turn)
+                .await?
+            {
                 ChatTurnResult::Final(output) => return Ok(output),
                 ChatTurnResult::Continue => {}
             }
@@ -304,24 +314,38 @@ impl OpenRouter {
         total_usage: &mut TokenUsage,
         turn: u32,
     ) -> Result<ChatTurnResult, Error> {
-        tracing::info!(turn, "OpenRouter chat API call ({} messages)", log.messages().len());
+        tracing::info!(
+            turn,
+            "OpenRouter chat API call ({} messages)",
+            log.messages().len()
+        );
         let messages: Vec<Message> = log.messages().iter().map(chat_message_to_api).collect();
         let (resp, usage) = self.call_api(&messages, api_tools).await?;
         total_usage.accumulate(&usage);
-        let choice = resp.choices.into_iter().next()
+        let choice = resp
+            .choices
+            .into_iter()
+            .next()
             .ok_or_else(|| Error::Parse("no choices in response".into()))?;
         let tool_calls = choice.message.tool_calls.unwrap_or_default();
         if tool_calls.is_empty() {
             let text = choice.message.content.unwrap_or_default();
             push_final_assistant(log, &text);
             return Ok(ChatTurnResult::Final(Output {
-                text, usage: Some(total_usage.clone()), session_id: None, cost_usd: None,
+                text,
+                usage: Some(total_usage.clone()),
+                session_id: None,
+                cost_usd: None,
             }));
         }
-        let tool_names: Vec<&str> = tool_calls.iter().map(|tc| tc.function.name.as_str()).collect();
+        let tool_names: Vec<&str> = tool_calls
+            .iter()
+            .map(|tc| tc.function.name.as_str())
+            .collect();
         tracing::info!(turn, "tool calls: {:?}", tool_names);
         if let Some(ref ts) = self.tool_set {
-            self.run_tool_turn(log, tool_calls, choice.message.content, ts).await;
+            self.run_tool_turn(log, tool_calls, choice.message.content, ts)
+                .await;
         }
         Ok(ChatTurnResult::Continue)
     }
@@ -354,7 +378,10 @@ mod tests {
 
     #[test]
     fn api_usage_conversion() {
-        let api = ApiUsage { prompt_tokens: 100, completion_tokens: 50 };
+        let api = ApiUsage {
+            prompt_tokens: 100,
+            completion_tokens: 50,
+        };
         let usage = api_usage_to_token_usage(&api);
         assert_eq!(usage.input_tokens, 100);
         assert_eq!(usage.output_tokens, 50);
