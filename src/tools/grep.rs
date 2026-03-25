@@ -16,7 +16,8 @@ impl ToolDef for GrepTool {
     fn definition(&self) -> Tool {
         Tool {
             name: "Grep".into(),
-            description: "Search file contents with regex. Returns file:line:content matches.".into(),
+            description: "Search file contents with regex. Returns file:line:content matches."
+                .into(),
             parameters: serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -29,7 +30,9 @@ impl ToolDef for GrepTool {
         }
     }
 
-    fn supports_parallel(&self) -> bool { true }
+    fn supports_parallel(&self) -> bool {
+        true
+    }
 
     async fn execute(&self, arguments: &str) -> String {
         let args: Args = match serde_json::from_str(arguments) {
@@ -100,13 +103,14 @@ fn search_file(re: &regex::Regex, path: &std::path::Path, matches: &mut Vec<Stri
 }
 
 fn is_hidden(entry: &walkdir::DirEntry) -> bool {
-    entry
-        .file_name()
-        .to_str()
-        .is_some_and(|s| s.starts_with('.') || s == "node_modules" || s == "target" || s == "vendor")
+    entry.file_name().to_str().is_some_and(|s| {
+        s.starts_with('.') || s == "node_modules" || s == "target" || s == "vendor"
+    })
 }
 
 fn glob_to_regex(pattern: &str) -> regex::Regex {
-    let escaped = regex::escape(pattern).replace(r"\*", ".*").replace(r"\?", ".");
+    let escaped = regex::escape(pattern)
+        .replace(r"\*", ".*")
+        .replace(r"\?", ".");
     regex::Regex::new(&format!("^{escaped}$")).unwrap_or_else(|_| regex::Regex::new(".*").unwrap())
 }

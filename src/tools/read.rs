@@ -29,7 +29,9 @@ impl ToolDef for ReadTool {
         }
     }
 
-    fn supports_parallel(&self) -> bool { true }
+    fn supports_parallel(&self) -> bool {
+        true
+    }
 
     async fn execute(&self, arguments: &str) -> String {
         let args: Args = match serde_json::from_str(arguments) {

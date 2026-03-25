@@ -126,7 +126,10 @@ mod tests {
 
     #[test]
     fn standard_sandboxed_has_same_tools() {
-        let names = tool_names(&ToolSet::standard_sandboxed(vec!["bwrap".into(), "--".into()]));
+        let names = tool_names(&ToolSet::standard_sandboxed(vec![
+            "bwrap".into(),
+            "--".into(),
+        ]));
         assert_eq!(names, vec!["Read", "Write", "Glob", "Grep", "Bash"]);
     }
 

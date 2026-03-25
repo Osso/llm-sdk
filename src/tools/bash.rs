@@ -85,34 +85,55 @@ mod tests {
         let tool = BashTool::new();
         let cmd = tool.build_command("echo hi");
         let prog = cmd.as_std().get_program().to_string_lossy().to_string();
-        let args: Vec<_> = cmd.as_std().get_args().map(|a| a.to_string_lossy().to_string()).collect();
+        let args: Vec<_> = cmd
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().to_string())
+            .collect();
         assert_eq!(prog, "bash");
         assert_eq!(args, vec!["-c", "echo hi"]);
     }
 
     #[test]
     fn build_command_with_prefix() {
-        let tool = BashTool::new()
-            .with_command_prefix(vec!["bwrap".into(), "--ro-bind".into(), "/".into(), "/".into(), "--".into()]);
+        let tool = BashTool::new().with_command_prefix(vec![
+            "bwrap".into(),
+            "--ro-bind".into(),
+            "/".into(),
+            "/".into(),
+            "--".into(),
+        ]);
         let cmd = tool.build_command("echo hi");
         let prog = cmd.as_std().get_program().to_string_lossy().to_string();
-        let args: Vec<_> = cmd.as_std().get_args().map(|a| a.to_string_lossy().to_string()).collect();
+        let args: Vec<_> = cmd
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().to_string())
+            .collect();
         assert_eq!(prog, "bwrap");
-        assert_eq!(args, vec!["--ro-bind", "/", "/", "--", "bash", "-c", "echo hi"]);
+        assert_eq!(
+            args,
+            vec!["--ro-bind", "/", "/", "--", "bash", "-c", "echo hi"]
+        );
     }
 
     #[test]
     fn build_command_with_working_dir() {
-        let tool = BashTool { working_dir: Some(PathBuf::from("/tmp")), command_prefix: Vec::new() };
+        let tool = BashTool {
+            working_dir: Some(PathBuf::from("/tmp")),
+            command_prefix: Vec::new(),
+        };
         let cmd = tool.build_command("ls");
-        assert_eq!(cmd.as_std().get_current_dir(), Some(std::path::Path::new("/tmp")));
+        assert_eq!(
+            cmd.as_std().get_current_dir(),
+            Some(std::path::Path::new("/tmp"))
+        );
     }
 
     #[tokio::test]
     async fn execute_with_env_prefix() {
         // "env --" is a transparent wrapper that proves the prefix is used
-        let tool = BashTool::new()
-            .with_command_prefix(vec!["env".into(), "--".into()]);
+        let tool = BashTool::new().with_command_prefix(vec!["env".into(), "--".into()]);
         let result = tool.execute(r#"{"command": "echo sandboxed"}"#).await;
         assert_eq!(result.trim(), "sandboxed");
     }

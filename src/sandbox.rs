@@ -53,12 +53,23 @@ pub fn developer_prefix(worktree_path: &Path, git_dir: Option<&Path>) -> Vec<Str
     let mcp_state = mcp_state_dir();
     let mut args: Vec<String> = [
         "bwrap",
-        "--ro-bind", "/", "/",
-        "--dev", "/dev",
-        "--bind", "/tmp", "/tmp",
-        "--bind", &worktree, REPO_MOUNT,
-        "--bind", &claude_dir, &claude_dir,
-        "--bind", &mcp_state, &mcp_state,
+        "--ro-bind",
+        "/",
+        "/",
+        "--dev",
+        "/dev",
+        "--bind",
+        "/tmp",
+        "/tmp",
+        "--bind",
+        &worktree,
+        REPO_MOUNT,
+        "--bind",
+        &claude_dir,
+        &claude_dir,
+        "--bind",
+        &mcp_state,
+        &mcp_state,
     ]
     .iter()
     .map(|s| s.to_string())
@@ -70,7 +81,8 @@ pub fn developer_prefix(worktree_path: &Path, git_dir: Option<&Path>) -> Vec<Str
     }
 
     args.extend([
-        "--chdir".to_string(), REPO_MOUNT.to_string(),
+        "--chdir".to_string(),
+        REPO_MOUNT.to_string(),
         "--die-with-parent".to_string(),
         "--".to_string(),
     ]);
@@ -85,13 +97,25 @@ pub fn readonly_prefix(project_path: &Path) -> Vec<String> {
     let mcp_state = mcp_state_dir();
     [
         "bwrap",
-        "--ro-bind", "/", "/",
-        "--dev", "/dev",
-        "--bind", "/tmp", "/tmp",
-        "--ro-bind", &project, REPO_MOUNT,
-        "--bind", &claude_dir, &claude_dir,
-        "--bind", &mcp_state, &mcp_state,
-        "--chdir", REPO_MOUNT,
+        "--ro-bind",
+        "/",
+        "/",
+        "--dev",
+        "/dev",
+        "--bind",
+        "/tmp",
+        "/tmp",
+        "--ro-bind",
+        &project,
+        REPO_MOUNT,
+        "--bind",
+        &claude_dir,
+        &claude_dir,
+        "--bind",
+        &mcp_state,
+        &mcp_state,
+        "--chdir",
+        REPO_MOUNT,
         "--die-with-parent",
         "--",
     ]
@@ -122,7 +146,8 @@ mod tests {
 
         assert_eq!(prefix[0], "bwrap");
         // Find the --bind that maps the worktree to /tmp/repo
-        let repo_bind = prefix.windows(3)
+        let repo_bind = prefix
+            .windows(3)
             .position(|w| w[0] == "--bind" && w[2] == REPO_MOUNT)
             .expect("should have --bind <worktree> /tmp/repo");
         assert_eq!(prefix[repo_bind + 1], "/home/user/.worktrees/dev-0");
@@ -245,9 +270,15 @@ mod tests {
 
         // .git dir must appear as a --bind (not --ro-bind)
         let git_bound = rw_binds.iter().any(|&i| {
-            prefix.get(i + 1).is_some_and(|s| s == "/home/user/project/.git")
+            prefix
+                .get(i + 1)
+                .is_some_and(|s| s == "/home/user/project/.git")
         });
-        assert!(git_bound, "git dir must be mounted RW via --bind, got: {:?}", prefix);
+        assert!(
+            git_bound,
+            "git dir must be mounted RW via --bind, got: {:?}",
+            prefix
+        );
     }
 
     #[test]
@@ -271,7 +302,10 @@ mod tests {
             .status()
             .expect("failed to run bwrap");
 
-        assert!(status.success(), "writing to .git dir inside sandbox must succeed");
+        assert!(
+            status.success(),
+            "writing to .git dir inside sandbox must succeed"
+        );
         assert!(test_file.exists(), ".git write must be visible on host");
         let _ = std::fs::remove_dir_all(&tmp);
     }
@@ -289,16 +323,22 @@ mod tests {
         let real_str = real_dir.to_string_lossy().to_string();
 
         // Worktree bind should use resolved path (find the one mapping to /tmp/repo)
-        let bind_idx = prefix.windows(3)
+        let bind_idx = prefix
+            .windows(3)
             .position(|w| w[0] == "--bind" && w[2] == REPO_MOUNT)
             .expect("should have --bind <worktree> /tmp/repo");
-        assert_eq!(prefix[bind_idx + 1], real_str, "worktree must be canonicalized");
+        assert_eq!(
+            prefix[bind_idx + 1],
+            real_str,
+            "worktree must be canonicalized"
+        );
 
         // Git dir bind should also use resolved path
         let link_str = link.to_string_lossy().to_string();
         assert!(
             !prefix.contains(&link_str),
-            "symlink path must not appear in bwrap args: {:?}", prefix
+            "symlink path must not appear in bwrap args: {:?}",
+            prefix
         );
 
         let _ = std::fs::remove_dir_all(&tmp);
