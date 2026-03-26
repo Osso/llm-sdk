@@ -106,40 +106,43 @@ impl Backend for CodexCli {
 
 // ── JSONL event types ─────────────────────────────────────────────────────────
 
+/// Codex exec --json outputs these event types:
+/// - `thread.started` / `turn.started` — lifecycle
+/// - `item.completed` — agent message or tool call result
+/// - `turn.completed` — usage stats for the turn
 #[derive(serde::Deserialize)]
 #[serde(tag = "type")]
 enum CodexEvent {
-    #[serde(rename = "message")]
-    Message {
+    #[serde(rename = "item.completed")]
+    ItemCompleted {
         #[serde(default)]
-        content: Option<Vec<CodexContent>>,
+        item: Option<CodexItem>,
     },
-    #[serde(rename = "summary")]
-    Summary {
+    #[serde(rename = "turn.completed")]
+    TurnCompleted {
         #[serde(default)]
-        stats: Option<CodexStats>,
+        usage: Option<CodexUsage>,
     },
     #[serde(other)]
     Other,
 }
 
 #[derive(serde::Deserialize)]
-#[serde(tag = "type")]
-enum CodexContent {
-    #[serde(rename = "output_text")]
-    OutputText { text: String },
-    #[serde(other)]
-    Other,
+struct CodexItem {
+    #[serde(default, rename = "type")]
+    item_type: Option<String>,
+    #[serde(default)]
+    text: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
-struct CodexStats {
+struct CodexUsage {
     #[serde(default)]
     input_tokens: Option<u64>,
     #[serde(default)]
-    output_tokens: Option<u64>,
+    cached_input_tokens: Option<u64>,
     #[serde(default)]
-    total_cost: Option<f64>,
+    output_tokens: Option<u64>,
 }
 
 // ── Streaming execution ───────────────────────────────────────────────────────
@@ -171,7 +174,7 @@ async fn read_jsonl(
     let deadline = timeout.map(|d| tokio::time::Instant::now() + d);
 
     let mut text_parts: Vec<String> = Vec::new();
-    let mut stats: Option<CodexStats> = None;
+    let mut usage: Option<CodexUsage> = None;
 
     loop {
         let line = next_line(&mut lines, deadline).await?;
@@ -183,16 +186,16 @@ async fn read_jsonl(
             continue;
         }
         sink.on_event(trimmed, &StreamEvent::Other);
-        process_codex_line(trimmed, &mut text_parts, &mut stats);
+        process_codex_line(trimmed, &mut text_parts, &mut usage);
     }
 
-    Ok(build_output(text_parts, stats))
+    Ok(build_output(text_parts, usage))
 }
 
 fn process_codex_line(
     line: &str,
     text_parts: &mut Vec<String>,
-    stats: &mut Option<CodexStats>,
+    usage: &mut Option<CodexUsage>,
 ) {
     let event: CodexEvent = match serde_json::from_str(line) {
         Ok(e) => e,
@@ -202,35 +205,41 @@ fn process_codex_line(
         }
     };
     match event {
-        CodexEvent::Message { content: Some(blocks) } => {
-            for block in blocks {
-                if let CodexContent::OutputText { text } = block {
+        CodexEvent::ItemCompleted { item: Some(item) } => {
+            if item.item_type.as_deref() == Some("agent_message") {
+                if let Some(text) = item.text {
                     text_parts.push(text);
                 }
             }
         }
-        CodexEvent::Summary { stats: s } => {
-            *stats = s;
+        CodexEvent::TurnCompleted { usage: u } => {
+            accumulate_usage(usage, u);
         }
         _ => {}
     }
 }
 
-fn build_output(text_parts: Vec<String>, stats: Option<CodexStats>) -> Output {
-    let text = text_parts.join("");
-    let (usage, cost_usd) = stats
-        .map(|s| {
-            let usage = TokenUsage {
-                input_tokens: s.input_tokens.unwrap_or(0),
-                output_tokens: s.output_tokens.unwrap_or(0),
-                cache_read_input_tokens: 0,
-                cache_creation_input_tokens: 0,
-            };
-            (Some(usage), s.total_cost)
-        })
-        .unwrap_or((None, None));
+fn accumulate_usage(total: &mut Option<CodexUsage>, turn: Option<CodexUsage>) {
+    let Some(t) = turn else { return };
+    match total {
+        None => *total = Some(t),
+        Some(u) => {
+            u.input_tokens = Some(u.input_tokens.unwrap_or(0) + t.input_tokens.unwrap_or(0));
+            u.cached_input_tokens = Some(u.cached_input_tokens.unwrap_or(0) + t.cached_input_tokens.unwrap_or(0));
+            u.output_tokens = Some(u.output_tokens.unwrap_or(0) + t.output_tokens.unwrap_or(0));
+        }
+    }
+}
 
-    Output { text, usage, session_id: None, cost_usd }
+fn build_output(text_parts: Vec<String>, usage: Option<CodexUsage>) -> Output {
+    let text = text_parts.join("");
+    let token_usage = usage.map(|u| TokenUsage {
+        input_tokens: u.input_tokens.unwrap_or(0),
+        output_tokens: u.output_tokens.unwrap_or(0),
+        cache_read_input_tokens: u.cached_input_tokens.unwrap_or(0),
+        cache_creation_input_tokens: 0,
+    });
+    Output { text, usage: token_usage, session_id: None, cost_usd: None }
 }
 
 type StdoutLines = tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>;
@@ -281,53 +290,52 @@ mod tests {
     }
 
     #[test]
-    fn build_output_with_stats() {
-        let stats = CodexStats {
+    fn build_output_with_usage() {
+        let usage = CodexUsage {
             input_tokens: Some(100),
+            cached_input_tokens: Some(20),
             output_tokens: Some(50),
-            total_cost: Some(0.05),
         };
-        let out = build_output(vec!["hello".into(), " world".into()], Some(stats));
+        let out = build_output(vec!["hello".into(), " world".into()], Some(usage));
         assert_eq!(out.text, "hello world");
-        assert_eq!(out.cost_usd, Some(0.05));
-        let usage = out.usage.unwrap();
-        assert_eq!(usage.input_tokens, 100);
-        assert_eq!(usage.output_tokens, 50);
+        let u = out.usage.unwrap();
+        assert_eq!(u.input_tokens, 100);
+        assert_eq!(u.output_tokens, 50);
+        assert_eq!(u.cache_read_input_tokens, 20);
     }
 
     #[test]
-    fn build_output_no_stats() {
+    fn build_output_no_usage() {
         let out = build_output(vec!["hi".into()], None);
         assert_eq!(out.text, "hi");
         assert!(out.usage.is_none());
-        assert!(out.cost_usd.is_none());
     }
 
     #[test]
-    fn process_codex_line_message() {
-        let line = r#"{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hello"}]}"#;
+    fn process_codex_line_item_completed() {
+        let line = r#"{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"hello"}}"#;
         let mut parts = Vec::new();
-        let mut stats = None;
-        process_codex_line(line, &mut parts, &mut stats);
+        let mut usage = None;
+        process_codex_line(line, &mut parts, &mut usage);
         assert_eq!(parts, vec!["hello"]);
     }
 
     #[test]
-    fn process_codex_line_summary() {
-        let line = r#"{"type":"summary","stats":{"input_tokens":10,"output_tokens":5,"total_cost":0.01}}"#;
+    fn process_codex_line_turn_completed() {
+        let line = r#"{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":5,"cached_input_tokens":2}}"#;
         let mut parts = Vec::new();
-        let mut stats = None;
-        process_codex_line(line, &mut parts, &mut stats);
-        assert!(stats.is_some());
-        assert_eq!(stats.unwrap().input_tokens, Some(10));
+        let mut usage = None;
+        process_codex_line(line, &mut parts, &mut usage);
+        assert!(usage.is_some());
+        assert_eq!(usage.as_ref().unwrap().input_tokens, Some(10));
     }
 
     #[test]
     fn process_codex_line_invalid() {
         let mut parts = Vec::new();
-        let mut stats = None;
-        process_codex_line("not json", &mut parts, &mut stats);
+        let mut usage = None;
+        process_codex_line("not json", &mut parts, &mut usage);
         assert!(parts.is_empty());
-        assert!(stats.is_none());
+        assert!(usage.is_none());
     }
 }
