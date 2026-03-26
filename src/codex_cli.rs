@@ -79,8 +79,9 @@ impl CodexCli {
                 cmd.current_dir(dir);
             }
         }
-        cmd.arg(prompt);
-        cmd.stdin(Stdio::null())
+        // Pass prompt via stdin to avoid shell argument length limits
+        cmd.arg("-");
+        cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         cmd
@@ -93,7 +94,7 @@ impl CodexCli {
         sink: &mut dyn EventSink,
     ) -> Result<Output, Error> {
         let cmd = self.build_command(prompt);
-        run_streaming(cmd, self.timeout, sink).await
+        run_streaming(cmd, prompt, self.timeout, sink).await
     }
 }
 
@@ -149,11 +150,13 @@ struct CodexUsage {
 
 async fn run_streaming(
     mut cmd: Command,
+    prompt: &str,
     timeout: Option<Duration>,
     sink: &mut dyn EventSink,
 ) -> Result<Output, Error> {
     tracing::debug!("spawning codex process");
     let mut child = cmd.spawn().map_err(Error::Spawn)?;
+    write_stdin(&mut child, prompt).await?;
     let stdout = child
         .stdout
         .take()
@@ -162,6 +165,15 @@ async fn run_streaming(
     let result = read_jsonl(stdout, timeout, sink).await;
     let _ = child.wait().await;
     result
+}
+
+async fn write_stdin(child: &mut tokio::process::Child, prompt: &str) -> Result<(), Error> {
+    use tokio::io::AsyncWriteExt;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(prompt.as_bytes()).await.map_err(Error::Spawn)?;
+        // drop closes stdin, signaling EOF
+    }
+    Ok(())
 }
 
 async fn read_jsonl(
@@ -273,7 +285,7 @@ mod tests {
         assert!(args.contains(&"exec".to_string()));
         assert!(args.contains(&"--json".to_string()));
         assert!(args.contains(&"--ephemeral".to_string()));
-        assert!(args.contains(&"hello".to_string()));
+        assert!(args.contains(&"-".to_string()));
     }
 
     #[test]
