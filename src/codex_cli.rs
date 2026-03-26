@@ -16,6 +16,7 @@ pub struct CodexCli {
     working_dir: Option<PathBuf>,
     timeout: Option<Duration>,
     command_prefix: Vec<String>,
+    codex_home: Option<PathBuf>,
 }
 
 impl CodexCli {
@@ -33,7 +34,13 @@ impl CodexCli {
             working_dir: None,
             timeout: None,
             command_prefix: Vec::new(),
+            codex_home: None,
         }
+    }
+
+    pub fn codex_home(mut self, path: impl Into<PathBuf>) -> Self {
+        self.codex_home = Some(path.into());
+        self
     }
 
     pub fn model(mut self, m: impl Into<String>) -> Self {
@@ -78,6 +85,9 @@ impl CodexCli {
             if self.command_prefix.is_empty() {
                 cmd.current_dir(dir);
             }
+        }
+        if let Some(ref home) = self.codex_home {
+            cmd.env("CODEX_HOME", home);
         }
         // Pass prompt via stdin to avoid shell argument length limits
         cmd.arg("-");
