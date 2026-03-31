@@ -1,8 +1,6 @@
 //! Anthropic Messages API client implementing `ChatClient` and `Backend`.
 
-use crate::openai_shared::{
-    NoOpExecutor, ToolSetExecutor, agent_output_to_sdk, build_agent_loop,
-};
+use crate::openai_shared::{NoOpExecutor, ToolSetExecutor, agent_output_to_sdk, build_agent_loop};
 use crate::tools::ToolSet;
 use crate::{Backend, Error, Output, TokenUsage};
 use serde::{Deserialize, Serialize};
@@ -178,7 +176,8 @@ fn build_assistant_message(msg: &llm_agent::ChatMessage) -> ApiMessage {
     }
     if let Some(tool_calls) = &msg.tool_calls {
         for tc in tool_calls {
-            let input = serde_json::from_str(&tc.function.arguments).unwrap_or(serde_json::Value::Null);
+            let input =
+                serde_json::from_str(&tc.function.arguments).unwrap_or(serde_json::Value::Null);
             blocks.push(ContentBlock::ToolUse {
                 id: tc.id.clone(),
                 name: tc.function.name.clone(),
@@ -271,8 +270,14 @@ impl Anthropic {
             Some(dur) => tokio::time::timeout(dur, future)
                 .await
                 .map_err(|_| Error::Timeout)?
-                .map_err(|e| Error::Api { status: 0, body: e.to_string() })?,
-            None => future.await.map_err(|e| Error::Api { status: 0, body: e.to_string() })?,
+                .map_err(|e| Error::Api {
+                    status: 0,
+                    body: e.to_string(),
+                })?,
+            None => future.await.map_err(|e| Error::Api {
+                status: 0,
+                body: e.to_string(),
+            })?,
         };
         let status = resp.status().as_u16();
         if !resp.status().is_success() {
@@ -336,7 +341,13 @@ fn parse_api_response(
         output_tokens: usage.output_tokens,
         reasoning_tokens: 0,
     };
-    Ok((llm_agent::Response { parts, finish_reason }, agent_usage))
+    Ok((
+        llm_agent::Response {
+            parts,
+            finish_reason,
+        },
+        agent_usage,
+    ))
 }
 
 // --- ChatClient impl ---
@@ -352,7 +363,9 @@ impl llm_agent::ChatClient for Anthropic {
         let (system, api_messages) = agent_messages_to_anthropic(messages);
         let effective_system = system.or_else(|| self.system_prompt.clone());
         let api_tools = tools.and_then(tools_json_to_anthropic);
-        let (resp, usage) = self.call_api(effective_system, api_messages, api_tools).await?;
+        let (resp, usage) = self
+            .call_api(effective_system, api_messages, api_tools)
+            .await?;
         parse_api_response(resp, usage)
     }
 }
@@ -376,12 +389,19 @@ impl Backend for Anthropic {
                     self.system_prompt.as_deref(),
                     tools_json,
                 );
-                let output = agent.run(prompt).await.map_err(|e| Error::Parse(e.to_string()))?;
+                let output = agent
+                    .run(prompt)
+                    .await
+                    .map_err(|e| Error::Parse(e.to_string()))?;
                 Ok(agent_output_to_sdk(output))
             }
             None => {
-                let agent = build_agent_loop(self, NoOpExecutor, 1, self.system_prompt.as_deref(), None);
-                let output = agent.run(prompt).await.map_err(|e| Error::Parse(e.to_string()))?;
+                let agent =
+                    build_agent_loop(self, NoOpExecutor, 1, self.system_prompt.as_deref(), None);
+                let output = agent
+                    .run(prompt)
+                    .await
+                    .map_err(|e| Error::Parse(e.to_string()))?;
                 Ok(agent_output_to_sdk(output))
             }
         }
@@ -426,7 +446,10 @@ mod tests {
         ToolCall {
             id: id.into(),
             call_type: "function".into(),
-            function: FunctionCall { name: name.into(), arguments: args.into() },
+            function: FunctionCall {
+                name: name.into(),
+                arguments: args.into(),
+            },
         }
     }
 
@@ -443,7 +466,12 @@ mod tests {
     #[test]
     fn extracts_system_message() {
         let msgs = vec![
-            ChatMessage { role: "system".into(), content: Some("Be helpful".into()), tool_calls: None, tool_call_id: None },
+            ChatMessage {
+                role: "system".into(),
+                content: Some("Be helpful".into()),
+                tool_calls: None,
+                tool_call_id: None,
+            },
             user_msg("hi"),
         ];
         let (system, api) = agent_messages_to_anthropic(&msgs);
