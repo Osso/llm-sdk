@@ -27,6 +27,9 @@ pub enum StreamEvent {
         total_cost_usd: Option<f64>,
         #[serde(default)]
         usage: Option<StreamUsage>,
+        /// Error messages from Claude CLI (e.g. "No conversation found").
+        #[serde(default)]
+        errors: Vec<String>,
     },
     #[serde(other)]
     Other,

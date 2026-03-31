@@ -367,12 +367,13 @@ fn into_output(event: StreamEvent) -> Option<Result<Output, Error>> {
         is_error,
         total_cost_usd,
         usage,
+        errors,
     } = event
     else {
         return None;
     };
     if is_error {
-        return Some(result_error(result));
+        return Some(result_error(result, &errors));
     }
     Some(Ok(Output {
         text: result.unwrap_or_default(),
@@ -382,8 +383,9 @@ fn into_output(event: StreamEvent) -> Option<Result<Output, Error>> {
     }))
 }
 
-fn result_error(result: Option<String>) -> Result<Output, Error> {
-    let msg = result.unwrap_or_default();
+fn result_error(result: Option<String>, errors: &[String]) -> Result<Output, Error> {
+    // Prefer `result` if present, fall back to joining the `errors` array.
+    let msg = result.unwrap_or_else(|| errors.join("; "));
     if msg.contains("No conversation found") {
         return Err(Error::SessionExpired);
     }
@@ -420,6 +422,7 @@ mod tests {
                 cache_read_input_tokens: 10,
                 cache_creation_input_tokens: 5,
             }),
+            errors: vec![],
         };
         let output = into_output(event).unwrap().unwrap();
         assert_eq!(output.text, "hello world");
@@ -449,6 +452,7 @@ mod tests {
             is_error: true,
             total_cost_usd: None,
             usage: None,
+            errors: vec![],
         };
         let err = into_output(event).unwrap().unwrap_err();
         assert!(err.to_string().contains("something failed"));
@@ -462,9 +466,38 @@ mod tests {
             is_error: true,
             total_cost_usd: None,
             usage: None,
+            errors: vec![],
         };
         let err = into_output(event).unwrap().unwrap_err();
         assert!(matches!(err, Error::SessionExpired));
+    }
+
+    #[test]
+    fn into_output_session_expired_from_errors_array() {
+        let event = StreamEvent::Result {
+            result: None,
+            session_id: None,
+            is_error: true,
+            total_cost_usd: None,
+            usage: None,
+            errors: vec!["No conversation found with session ID: abc-123".into()],
+        };
+        let err = into_output(event).unwrap().unwrap_err();
+        assert!(matches!(err, Error::SessionExpired));
+    }
+
+    #[test]
+    fn into_output_error_from_errors_array() {
+        let event = StreamEvent::Result {
+            result: None,
+            session_id: None,
+            is_error: true,
+            total_cost_usd: None,
+            usage: None,
+            errors: vec!["some error".into(), "another error".into()],
+        };
+        let err = into_output(event).unwrap().unwrap_err();
+        assert!(err.to_string().contains("some error; another error"));
     }
 
     #[test]
