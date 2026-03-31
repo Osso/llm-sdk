@@ -108,7 +108,7 @@ struct AuthFileTokens {
 }
 
 /// Internal token representation with expiry tracking
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 struct AuthTokens {
     refresh: String,
     access: String,
@@ -217,17 +217,25 @@ impl Codex {
 
     async fn ensure_tokens(&self) -> Result<AuthTokens, Error> {
         let mut guard = self.tokens.lock().await;
-        if let Some(ref t) = *guard {
-            if !is_expired(t) {
-                return Ok(t.clone());
+        let cached = guard.clone();
+        let mut tokens = match self.read_auth_file() {
+            Ok(tokens) => tokens,
+            Err(err) => {
+                if let Some(ref t) = cached {
+                    if !is_expired(t) {
+                        return Ok(t.clone());
+                    }
+                }
+                return Err(err);
             }
-        }
-        let mut tokens = self.read_auth_file()?;
+        };
         if is_expired(&tokens) {
             tokens = self.refresh_tokens(&tokens).await?;
             self.write_auth_file(&tokens)?;
         }
-        *guard = Some(tokens.clone());
+        if cached.as_ref() != Some(&tokens) {
+            *guard = Some(tokens.clone());
+        }
         Ok(tokens)
     }
 
@@ -822,6 +830,40 @@ mod tests {
             ..tokens
         };
         assert!(!is_expired(&future_tokens));
+    }
+
+    #[tokio::test]
+    async fn ensure_tokens_rereads_updated_auth_file() {
+        let dir = temp_dir("codex-auth-reread");
+        let auth_path = dir.join("auth.json");
+        let codex = Codex::new("gpt-5.4").auth_path(&auth_path);
+
+        let first = AuthTokens {
+            refresh: "rt_first".into(),
+            access: "access_first".into(),
+            expires: now_millis() + 60_000,
+            account_id: "acct_first".into(),
+            id_token: Some("id_first".into()),
+        };
+        codex.write_auth_file(&first).unwrap();
+
+        let loaded = codex.ensure_tokens().await.unwrap();
+        assert_eq!(loaded.access, "access_first");
+
+        let second = AuthTokens {
+            refresh: "rt_second".into(),
+            access: "access_second".into(),
+            expires: now_millis() + 120_000,
+            account_id: "acct_second".into(),
+            id_token: Some("id_second".into()),
+        };
+        codex.write_auth_file(&second).unwrap();
+
+        let reloaded = codex.ensure_tokens().await.unwrap();
+        assert_eq!(reloaded.access, "access_second");
+        assert_eq!(reloaded.refresh, "rt_second");
+        assert_eq!(reloaded.account_id, "acct_second");
+        assert_eq!(reloaded.id_token.as_deref(), Some("id_second"));
     }
 
     #[test]
