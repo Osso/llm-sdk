@@ -5,7 +5,7 @@ use crate::{Backend, Error, Output, TokenUsage};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
-use tokio::io::AsyncBufReadExt;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt};
 use tokio::process::Command;
 
 /// Codex CLI backend with builder-pattern configuration.
@@ -63,7 +63,7 @@ impl CodexCli {
         self
     }
 
-    pub(crate) fn build_command(&self, prompt: &str) -> Command {
+    pub(crate) fn build_command(&self, _prompt: &str) -> Command {
         let mut cmd = if self.command_prefix.is_empty() {
             Command::new(&self.binary)
         } else {
@@ -89,6 +89,9 @@ impl CodexCli {
         if let Some(ref home) = self.codex_home {
             cmd.env("CODEX_HOME", home);
         }
+        // Prevent nesting detection from Claude Code or other harnesses
+        cmd.env_remove("CLAUDECODE");
+        cmd.env_remove("CLAUDE_CODE_ENTRYPOINT");
         // Pass prompt via stdin to avoid shell argument length limits
         cmd.arg("-");
         cmd.stdin(Stdio::piped())
@@ -171,16 +174,41 @@ async fn run_streaming(
         .stdout
         .take()
         .ok_or_else(|| Error::Spawn(std::io::Error::other("no stdout")))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| Error::Spawn(std::io::Error::other("no stderr")))?;
 
-    let result = read_jsonl(stdout, timeout, sink).await;
-    let _ = child.wait().await;
-    result
+    let stdout_fut = read_jsonl(stdout, timeout, sink);
+    let stderr_fut = read_stderr(stderr);
+    let (result, stderr) = tokio::join!(stdout_fut, stderr_fut);
+    let status = child.wait().await.map_err(Error::Spawn)?;
+    let stderr = stderr?;
+
+    if !status.success() {
+        return Err(Error::ExitStatus {
+            code: status.code().unwrap_or(-1),
+            stderr,
+        });
+    }
+
+    let output = result?;
+    if output.text.is_empty() && output.usage.is_none() {
+        return Err(Error::Parse(format!(
+            "codex exited successfully but produced no result; stderr: {}",
+            stderr.trim()
+        )));
+    }
+    Ok(output)
 }
 
 async fn write_stdin(child: &mut tokio::process::Child, prompt: &str) -> Result<(), Error> {
     use tokio::io::AsyncWriteExt;
     if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(prompt.as_bytes()).await.map_err(Error::Spawn)?;
+        stdin
+            .write_all(prompt.as_bytes())
+            .await
+            .map_err(Error::Spawn)?;
         // drop closes stdin, signaling EOF
     }
     Ok(())
@@ -214,15 +242,24 @@ async fn read_jsonl(
     Ok(build_output(text_parts, usage))
 }
 
-fn process_codex_line(
-    line: &str,
-    text_parts: &mut Vec<String>,
-    usage: &mut Option<CodexUsage>,
-) {
+async fn read_stderr(stderr: tokio::process::ChildStderr) -> Result<String, Error> {
+    let mut reader = tokio::io::BufReader::new(stderr);
+    let mut buf = String::new();
+    reader
+        .read_to_string(&mut buf)
+        .await
+        .map_err(Error::Spawn)?;
+    Ok(buf)
+}
+
+fn process_codex_line(line: &str, text_parts: &mut Vec<String>, usage: &mut Option<CodexUsage>) {
     let event: CodexEvent = match serde_json::from_str(line) {
         Ok(e) => e,
         Err(_) => {
-            tracing::trace!("skipping unparseable codex line: {}", &line[..line.len().min(200)]);
+            tracing::trace!(
+                "skipping unparseable codex line: {}",
+                &line[..line.len().min(200)]
+            );
             return;
         }
     };
@@ -247,7 +284,8 @@ fn accumulate_usage(total: &mut Option<CodexUsage>, turn: Option<CodexUsage>) {
         None => *total = Some(t),
         Some(u) => {
             u.input_tokens = Some(u.input_tokens.unwrap_or(0) + t.input_tokens.unwrap_or(0));
-            u.cached_input_tokens = Some(u.cached_input_tokens.unwrap_or(0) + t.cached_input_tokens.unwrap_or(0));
+            u.cached_input_tokens =
+                Some(u.cached_input_tokens.unwrap_or(0) + t.cached_input_tokens.unwrap_or(0));
             u.output_tokens = Some(u.output_tokens.unwrap_or(0) + t.output_tokens.unwrap_or(0));
         }
     }
@@ -261,7 +299,12 @@ fn build_output(text_parts: Vec<String>, usage: Option<CodexUsage>) -> Output {
         cache_read_input_tokens: u.cached_input_tokens.unwrap_or(0),
         cache_creation_input_tokens: 0,
     });
-    Output { text, usage: token_usage, session_id: None, cost_usd: None }
+    Output {
+        text,
+        usage: token_usage,
+        session_id: None,
+        cost_usd: None,
+    }
 }
 
 type StdoutLines = tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>;
