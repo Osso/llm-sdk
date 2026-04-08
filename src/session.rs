@@ -213,22 +213,22 @@ impl EventSink for LogSink {
 }
 
 /// Append a raw JSON line to the JSONL log file.
-fn append_raw_line(data_dir: &Path, key: &str, line: &str) {
+fn open_log_file(data_dir: &Path, key: &str) -> Option<std::fs::File> {
     let logs_dir = data_dir.join("logs");
-    if std::fs::create_dir_all(&logs_dir).is_err() {
-        return;
-    }
+    std::fs::create_dir_all(&logs_dir).ok()?;
     let path = logs_dir.join(format!("{key}.jsonl"));
-    let mut file = match std::fs::OpenOptions::new()
+    std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(&path)
-    {
-        Ok(f) => f,
-        Err(_) => return,
-    };
-    use std::io::Write;
-    let _ = writeln!(file, "{line}");
+        .ok()
+}
+
+fn append_raw_line(data_dir: &Path, key: &str, line: &str) {
+    if let Some(mut file) = open_log_file(data_dir, key) {
+        use std::io::Write;
+        let _ = writeln!(file, "{line}");
+    }
 }
 
 /// A single entry in the per-key JSONL conversation log.
@@ -288,22 +288,11 @@ fn civil_from_days(days: i64) -> (i32, u32, u32) {
 
 /// Append a `LogEntry` as a JSONL line to `{data_dir}/logs/{key}.jsonl`.
 pub fn append_log(data_dir: &Path, key: &str, entry: &LogEntry) {
-    let logs_dir = data_dir.join("logs");
-    if std::fs::create_dir_all(&logs_dir).is_err() {
-        return;
-    }
-    let path = logs_dir.join(format!("{key}.jsonl"));
-    let mut file = match std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-    {
-        Ok(f) => f,
-        Err(_) => return,
-    };
-    if let Ok(json) = serde_json::to_string(entry) {
-        use std::io::Write;
-        let _ = writeln!(file, "{json}");
+    if let Some(mut file) = open_log_file(data_dir, key) {
+        if let Ok(json) = serde_json::to_string(entry) {
+            use std::io::Write;
+            let _ = writeln!(file, "{json}");
+        }
     }
 }
 
