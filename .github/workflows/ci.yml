@@ -15,33 +15,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          path: lib/llm-sdk
-
-      - uses: actions/checkout@v4
-        with:
-          repository: Osso/llm-agent
-          path: lib/llm-agent
 
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: lib/llm-sdk
 
       - name: Check formatting
         run: cargo fmt --check
-        working-directory: lib/llm-sdk
 
       - name: Clippy
         run: cargo clippy
-        working-directory: lib/llm-sdk
 
       - name: Build
         run: cargo build
-        working-directory: lib/llm-sdk
 
       - name: Run tests
         run: cargo test
-        working-directory: lib/llm-sdk
+
