@@ -1,6 +1,8 @@
 //! Anthropic Messages API client implementing `ChatClient` and `Backend`.
 
-use crate::openai_shared::{NoOpExecutor, ToolSetExecutor, agent_output_to_sdk, build_agent_loop};
+use crate::openai_shared::{
+    NoOpExecutor, ToolSetExecutor, agent_output_to_sdk, build_agent_loop, tools_json_from_tool_set,
+};
 use crate::tools::ToolSet;
 use crate::{Backend, Error, Output, TokenUsage};
 use serde::{Deserialize, Serialize};
@@ -229,18 +231,6 @@ fn tools_json_to_anthropic(tools: &serde_json::Value) -> Option<Vec<AnthropicToo
     if defs.is_empty() { None } else { Some(defs) }
 }
 
-fn tool_set_to_anthropic(tool_set: &ToolSet) -> Vec<AnthropicToolDef> {
-    tool_set
-        .definitions()
-        .into_iter()
-        .map(|t| AnthropicToolDef {
-            name: t.name,
-            description: t.description,
-            input_schema: t.parameters,
-        })
-        .collect()
-}
-
 // --- HTTP transport ---
 
 impl Anthropic {
@@ -312,30 +302,12 @@ fn parse_api_response(
     usage: TokenUsage,
 ) -> Result<(llm_agent::Response, llm_agent::Usage), Box<dyn std::error::Error + Send + Sync>> {
     let stop_reason = resp.stop_reason.clone().unwrap_or_default();
-    let finish_reason = if stop_reason == "tool_use" {
-        "tool_calls".to_string()
-    } else {
-        "stop".to_string()
-    };
-    let mut parts: Vec<llm_agent::Part> = Vec::new();
-    for block in resp.content {
-        match block {
-            ContentBlock::Text { text } if !text.is_empty() => {
-                parts.push(llm_agent::Part::Text(text));
-            }
-            ContentBlock::ToolUse { id, name, input } => {
-                parts.push(llm_agent::Part::ToolUse(llm_agent::ToolCall {
-                    id,
-                    call_type: "function".into(),
-                    function: llm_agent::FunctionCall {
-                        name,
-                        arguments: serde_json::to_string(&input).unwrap_or_default(),
-                    },
-                }));
-            }
-            _ => {}
-        }
-    }
+    let finish_reason = finish_reason_from_stop_reason(&stop_reason);
+    let parts: Vec<llm_agent::Part> = resp
+        .content
+        .into_iter()
+        .filter_map(content_block_to_part)
+        .collect();
     let agent_usage = llm_agent::Usage {
         input_tokens: usage.input_tokens,
         output_tokens: usage.output_tokens,
@@ -348,6 +320,31 @@ fn parse_api_response(
         },
         agent_usage,
     ))
+}
+
+fn finish_reason_from_stop_reason(stop_reason: &str) -> String {
+    if stop_reason == "tool_use" {
+        "tool_calls".to_string()
+    } else {
+        "stop".to_string()
+    }
+}
+
+fn content_block_to_part(block: ContentBlock) -> Option<llm_agent::Part> {
+    match block {
+        ContentBlock::Text { text } if !text.is_empty() => Some(llm_agent::Part::Text(text)),
+        ContentBlock::ToolUse { id, name, input } => {
+            Some(llm_agent::Part::ToolUse(llm_agent::ToolCall {
+                id,
+                call_type: "function".into(),
+                function: llm_agent::FunctionCall {
+                    name,
+                    arguments: serde_json::to_string(&input).unwrap_or_default(),
+                },
+            }))
+        }
+        _ => None,
+    }
 }
 
 // --- ChatClient impl ---
@@ -375,10 +372,7 @@ impl llm_agent::ChatClient for Anthropic {
 #[async_trait::async_trait]
 impl Backend for Anthropic {
     async fn complete(&self, prompt: &str) -> Result<Output, Error> {
-        let tools_json = self.tool_set.as_ref().map(|ts| {
-            let defs = tool_set_to_anthropic(ts);
-            serde_json::to_value(&defs).unwrap_or(serde_json::Value::Null)
-        });
+        let tools_json = self.tool_set.as_ref().map(tools_json_from_tool_set);
         match &self.tool_set {
             Some(ts) => {
                 let executor = ToolSetExecutor { tool_set: ts };
@@ -530,6 +524,22 @@ mod tests {
         assert_eq!(defs[0].name, "Bash");
         assert_eq!(defs[0].description, "Run a shell command");
         assert_eq!(defs[0].input_schema["type"], "object");
+    }
+
+    #[test]
+    fn tool_set_produces_non_none_api_tools() {
+        use crate::openai_shared::tools_json_from_tool_set;
+        use crate::tools::ToolSet;
+
+        let tool_set = ToolSet::standard();
+        let tools_json = tools_json_from_tool_set(&tool_set);
+        // Must round-trip through tools_json_to_anthropic and yield non-None
+        let api_tools = tools_json_to_anthropic(&tools_json);
+        assert!(api_tools.is_some(), "api_tools should not be None");
+        let defs = api_tools.unwrap();
+        // standard() has 5 tools: Read, Write, Glob, Grep, Bash
+        assert_eq!(defs.len(), 5);
+        assert!(defs.iter().any(|d| d.name == "Bash"));
     }
 
     #[test]

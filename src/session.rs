@@ -342,13 +342,17 @@ pub fn new_uuid() -> String {
     let b = h2.finish();
 
     // UUIDv4: version nibble = 4, variant bits = 10xx
+    const UUID_TIME_HIGH_MASK: u16 = (1 << 12) - 1;
+    const UUID_VARIANT_MASK: u16 = (1 << 14) - 1;
+    const UUID_VARIANT_BITS: u16 = 0b10 << 14;
+    const UUID_NODE_MASK: u64 = (1_u64 << 48) - 1;
     format!(
         "{:08x}-{:04x}-4{:03x}-{:04x}-{:012x}",
         (a >> 32) as u32,
         (a >> 16) as u16,
-        a as u16 & 0x0FFF,
-        (b >> 48) as u16 & 0x3FFF | 0x8000,
-        b & 0xFFFF_FFFF_FFFF,
+        a as u16 & UUID_TIME_HIGH_MASK,
+        (b >> 48) as u16 & UUID_VARIANT_MASK | UUID_VARIANT_BITS,
+        b & UUID_NODE_MASK,
     )
 }
 

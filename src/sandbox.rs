@@ -51,7 +51,19 @@ pub fn developer_prefix(worktree_path: &Path, git_dir: Option<&Path>) -> Vec<Str
     let worktree = canonicalize_or_keep(worktree_path);
     let claude_dir = claude_config_dir();
     let mcp_state = mcp_state_dir();
-    let mut args: Vec<String> = [
+    let mut args = developer_base_args(&worktree, &claude_dir, &mcp_state);
+
+    if let Some(gd) = git_dir {
+        let gd_str = canonicalize_or_keep(gd);
+        args.extend(["--bind".to_string(), gd_str.clone(), gd_str]);
+    }
+
+    args.extend(sandbox_suffix_args());
+    args
+}
+
+fn developer_base_args(worktree: &str, claude_dir: &str, mcp_state: &str) -> Vec<String> {
+    [
         "bwrap",
         "--ro-bind",
         "/",
@@ -62,31 +74,27 @@ pub fn developer_prefix(worktree_path: &Path, git_dir: Option<&Path>) -> Vec<Str
         "/tmp",
         "/tmp",
         "--bind",
-        &worktree,
+        worktree,
         REPO_MOUNT,
         "--bind",
-        &claude_dir,
-        &claude_dir,
+        claude_dir,
+        claude_dir,
         "--bind",
-        &mcp_state,
-        &mcp_state,
+        mcp_state,
+        mcp_state,
     ]
     .iter()
     .map(|s| s.to_string())
-    .collect();
+    .collect()
+}
 
-    if let Some(gd) = git_dir {
-        let gd_str = canonicalize_or_keep(gd);
-        args.extend(["--bind".to_string(), gd_str.clone(), gd_str]);
-    }
-
-    args.extend([
+fn sandbox_suffix_args() -> [String; 4] {
+    [
         "--chdir".to_string(),
         REPO_MOUNT.to_string(),
         "--die-with-parent".to_string(),
         "--".to_string(),
-    ]);
-    args
+    ]
 }
 
 /// Build bwrap args for a read-only sandbox (non-developer agents).

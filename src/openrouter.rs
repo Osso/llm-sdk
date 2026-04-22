@@ -329,20 +329,10 @@ impl OpenRouter {
             .ok_or_else(|| Error::Parse("no choices in response".into()))?;
         let tool_calls = choice.message.tool_calls.unwrap_or_default();
         if tool_calls.is_empty() {
-            let text = choice.message.content.unwrap_or_default();
-            push_final_assistant(log, &text);
-            return Ok(ChatTurnResult::Final(Output {
-                text,
-                usage: Some(total_usage.clone()),
-                session_id: None,
-                cost_usd: None,
-            }));
+            let final_output = finalize_turn(log, choice.message.content, total_usage);
+            return Ok(ChatTurnResult::Final(final_output));
         }
-        let tool_names: Vec<&str> = tool_calls
-            .iter()
-            .map(|tc| tc.function.name.as_str())
-            .collect();
-        tracing::info!(turn, "tool calls: {:?}", tool_names);
+        log_tool_calls(turn, &tool_calls);
         if let Some(ref ts) = self.tool_set {
             self.run_tool_turn(log, tool_calls, choice.message.content, ts)
                 .await;
@@ -369,6 +359,29 @@ impl OpenRouter {
             push_tool_result(log, &tc.id, result);
         }
     }
+}
+
+fn finalize_turn(
+    log: &mut MessageLog,
+    content: Option<String>,
+    total_usage: &TokenUsage,
+) -> Output {
+    let text = content.unwrap_or_default();
+    push_final_assistant(log, &text);
+    Output {
+        text,
+        usage: Some(total_usage.clone()),
+        session_id: None,
+        cost_usd: None,
+    }
+}
+
+fn log_tool_calls(turn: u32, tool_calls: &[ApiToolCall]) {
+    let tool_names: Vec<&str> = tool_calls
+        .iter()
+        .map(|tc| tc.function.name.as_str())
+        .collect();
+    tracing::info!(turn, "tool calls: {:?}", tool_names);
 }
 
 #[cfg(test)]
