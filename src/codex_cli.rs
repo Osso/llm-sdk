@@ -17,6 +17,7 @@ pub struct CodexCli {
     timeout: Option<Duration>,
     command_prefix: Vec<String>,
     codex_home: Option<PathBuf>,
+    developer_instructions: Option<String>,
 }
 
 impl CodexCli {
@@ -35,7 +36,14 @@ impl CodexCli {
             timeout: None,
             command_prefix: Vec::new(),
             codex_home: None,
+            developer_instructions: None,
         }
+    }
+
+    /// Set the developer instructions (system prompt) passed via `-c developer_instructions=...`.
+    pub fn system_prompt(mut self, prompt: impl Into<String>) -> Self {
+        self.developer_instructions = Some(prompt.into());
+        self
     }
 
     pub fn codex_home(mut self, path: impl Into<PathBuf>) -> Self {
@@ -74,6 +82,13 @@ impl CodexCli {
             c.arg(&self.binary);
             c
         };
+        if let Some(ref instructions) = self.developer_instructions {
+            cmd.arg("-c");
+            cmd.arg(format!(
+                "developer_instructions={}",
+                toml_quote(instructions)
+            ));
+        }
         cmd.arg("exec");
         cmd.arg("--json");
         cmd.arg("--ephemeral");
@@ -307,6 +322,25 @@ fn build_output(text_parts: Vec<String>, usage: Option<CodexUsage>) -> Output {
     }
 }
 
+/// Encode `s` as a TOML basic string (with surrounding `"`).
+/// Escapes `\`, `"`, newline, carriage return, and tab.
+fn toml_quote(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 type StdoutLines = tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>;
 
 async fn next_line(
@@ -402,5 +436,55 @@ mod tests {
         process_codex_line("not json", &mut parts, &mut usage);
         assert!(parts.is_empty());
         assert!(usage.is_none());
+    }
+
+    // --- toml_quote ---
+
+    #[test]
+    fn toml_quote_plain_ascii() {
+        assert_eq!(toml_quote("plain"), "\"plain\"");
+    }
+
+    #[test]
+    fn toml_quote_embedded_quote() {
+        assert_eq!(toml_quote("with \"quote\""), "\"with \\\"quote\\\"\"");
+    }
+
+    #[test]
+    fn toml_quote_embedded_newline() {
+        assert_eq!(toml_quote("line1\nline2"), "\"line1\\nline2\"");
+    }
+
+    #[test]
+    fn toml_quote_embedded_backslash() {
+        assert_eq!(toml_quote("a\\b"), "\"a\\\\b\"");
+    }
+
+    // --- system_prompt builder and arg ordering ---
+
+    #[test]
+    fn system_prompt_args_before_exec() {
+        let cli =
+            CodexCli::with_binary(PathBuf::from("/usr/bin/codex")).system_prompt("be concise");
+        let cmd = cli.build_command("hello");
+        let args: Vec<_> = cmd
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().to_string())
+            .collect();
+        let c_idx = args.iter().position(|a| a == "-c").expect("-c not found");
+        let val = &args[c_idx + 1];
+        assert!(
+            val.starts_with("developer_instructions="),
+            "expected developer_instructions=..., got {val}"
+        );
+        let exec_idx = args
+            .iter()
+            .position(|a| a == "exec")
+            .expect("exec not found");
+        assert!(
+            c_idx < exec_idx,
+            "-c (idx {c_idx}) must appear before exec (idx {exec_idx})"
+        );
     }
 }
