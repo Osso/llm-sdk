@@ -18,6 +18,8 @@ pub struct CodexCli {
     command_prefix: Vec<String>,
     codex_home: Option<PathBuf>,
     developer_instructions: Option<String>,
+    /// Extra `-c key=value` pairs to pass before the `exec` subcommand.
+    extra_config: Vec<String>,
 }
 
 impl CodexCli {
@@ -37,7 +39,15 @@ impl CodexCli {
             command_prefix: Vec::new(),
             codex_home: None,
             developer_instructions: None,
+            extra_config: Vec::new(),
         }
+    }
+
+    /// Append a `-c key=value` pair to the codex invocation. The value should
+    /// already be in TOML form (e.g. `model_reasoning_effort=\"low\"`).
+    pub fn extra_config(mut self, kv: impl Into<String>) -> Self {
+        self.extra_config.push(kv.into());
+        self
     }
 
     /// Set the developer instructions (system prompt) passed via `-c developer_instructions=...`.
@@ -89,10 +99,15 @@ impl CodexCli {
                 toml_quote(instructions)
             ));
         }
+        for kv in &self.extra_config {
+            cmd.arg("-c");
+            cmd.arg(kv);
+        }
         cmd.arg("exec");
         cmd.arg("--json");
         cmd.arg("--ephemeral");
         cmd.arg("--dangerously-bypass-approvals-and-sandbox");
+        cmd.arg("--skip-git-repo-check");
         if let Some(ref m) = self.model {
             cmd.arg("--model").arg(m);
         }
