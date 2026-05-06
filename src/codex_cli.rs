@@ -157,10 +157,17 @@ impl Backend for CodexCli {
 #[derive(serde::Deserialize)]
 #[serde(tag = "type")]
 enum CodexEvent {
+    #[serde(rename = "error")]
+    Error { message: String },
     #[serde(rename = "item.completed")]
     ItemCompleted {
         #[serde(default)]
         item: Option<CodexItem>,
+    },
+    #[serde(rename = "turn.failed")]
+    TurnFailed {
+        #[serde(default)]
+        error: Option<CodexError>,
     },
     #[serde(rename = "turn.completed")]
     TurnCompleted {
@@ -177,6 +184,13 @@ struct CodexItem {
     item_type: Option<String>,
     #[serde(default)]
     text: Option<String>,
+    #[serde(default)]
+    message: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct CodexError {
+    message: String,
 }
 
 #[derive(serde::Deserialize)]
@@ -211,18 +225,21 @@ async fn run_streaming(
 
     let stdout_fut = read_jsonl(stdout, timeout, sink);
     let stderr_fut = read_stderr(stderr);
-    let (result, stderr) = tokio::join!(stdout_fut, stderr_fut);
+    let (stdout_result, stderr) = tokio::join!(stdout_fut, stderr_fut);
     let status = child.wait().await.map_err(Error::Spawn)?;
-    let stderr = stderr?;
+    let mut stderr = stderr?;
 
     if !status.success() {
+        if let Ok(output) = &stdout_result {
+            append_stdout_errors(&mut stderr, &output.errors);
+        }
         return Err(Error::ExitStatus {
             code: status.code().unwrap_or(-1),
             stderr,
         });
     }
 
-    let output = result?;
+    let output = stdout_result?.into_output();
     if output.text.is_empty() && output.usage.is_none() {
         return Err(Error::Parse(format!(
             "codex exited successfully but produced no result; stderr: {}",
@@ -248,13 +265,12 @@ async fn read_jsonl(
     stdout: tokio::process::ChildStdout,
     timeout: Option<Duration>,
     sink: &mut dyn EventSink,
-) -> Result<Output, Error> {
+) -> Result<CodexJsonlResult, Error> {
     let reader = tokio::io::BufReader::new(stdout);
     let mut lines = reader.lines();
     let deadline = timeout.map(|d| tokio::time::Instant::now() + d);
 
-    let mut text_parts: Vec<String> = Vec::new();
-    let mut usage: Option<CodexUsage> = None;
+    let mut result = CodexJsonlResult::default();
 
     loop {
         let line = next_line(&mut lines, deadline).await?;
@@ -266,10 +282,10 @@ async fn read_jsonl(
             continue;
         }
         sink.on_event(trimmed, &StreamEvent::Other);
-        process_codex_line(trimmed, &mut text_parts, &mut usage);
+        process_codex_line(trimmed, &mut result);
     }
 
-    Ok(build_output(text_parts, usage))
+    Ok(result)
 }
 
 async fn read_stderr(stderr: tokio::process::ChildStderr) -> Result<String, Error> {
@@ -282,7 +298,20 @@ async fn read_stderr(stderr: tokio::process::ChildStderr) -> Result<String, Erro
     Ok(buf)
 }
 
-fn process_codex_line(line: &str, text_parts: &mut Vec<String>, usage: &mut Option<CodexUsage>) {
+#[derive(Default)]
+struct CodexJsonlResult {
+    text_parts: Vec<String>,
+    usage: Option<CodexUsage>,
+    errors: Vec<String>,
+}
+
+impl CodexJsonlResult {
+    fn into_output(self) -> Output {
+        build_output(self.text_parts, self.usage)
+    }
+}
+
+fn process_codex_line(line: &str, result: &mut CodexJsonlResult) {
     let event: CodexEvent = match serde_json::from_str(line) {
         Ok(e) => e,
         Err(_) => {
@@ -294,18 +323,44 @@ fn process_codex_line(line: &str, text_parts: &mut Vec<String>, usage: &mut Opti
         }
     };
     match event {
+        CodexEvent::Error { message } => {
+            result.errors.push(message);
+        }
         CodexEvent::ItemCompleted { item: Some(item) } => {
             if item.item_type.as_deref() == Some("agent_message") {
                 if let Some(text) = item.text {
-                    text_parts.push(text);
+                    result.text_parts.push(text);
+                }
+            } else if item.item_type.as_deref() == Some("error") {
+                if let Some(message) = item.message {
+                    result.errors.push(message);
                 }
             }
         }
+        CodexEvent::TurnFailed { error: Some(error) } => {
+            if !result
+                .errors
+                .iter()
+                .any(|message| message == &error.message)
+            {
+                result.errors.push(error.message);
+            }
+        }
         CodexEvent::TurnCompleted { usage: u } => {
-            accumulate_usage(usage, u);
+            accumulate_usage(&mut result.usage, u);
         }
         _ => {}
     }
+}
+
+fn append_stdout_errors(stderr: &mut String, errors: &[String]) {
+    if errors.is_empty() {
+        return;
+    }
+    if !stderr.is_empty() && !stderr.ends_with('\n') {
+        stderr.push('\n');
+    }
+    stderr.push_str(&errors.join("\n"));
 }
 
 fn accumulate_usage(total: &mut Option<CodexUsage>, turn: Option<CodexUsage>) {
@@ -428,29 +483,42 @@ mod tests {
     #[test]
     fn process_codex_line_item_completed() {
         let line = r#"{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"hello"}}"#;
-        let mut parts = Vec::new();
-        let mut usage = None;
-        process_codex_line(line, &mut parts, &mut usage);
-        assert_eq!(parts, vec!["hello"]);
+        let mut result = CodexJsonlResult::default();
+        process_codex_line(line, &mut result);
+        assert_eq!(result.text_parts, vec!["hello"]);
     }
 
     #[test]
     fn process_codex_line_turn_completed() {
         let line = r#"{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":5,"cached_input_tokens":2}}"#;
-        let mut parts = Vec::new();
-        let mut usage = None;
-        process_codex_line(line, &mut parts, &mut usage);
-        assert!(usage.is_some());
-        assert_eq!(usage.as_ref().unwrap().input_tokens, Some(10));
+        let mut result = CodexJsonlResult::default();
+        process_codex_line(line, &mut result);
+        assert!(result.usage.is_some());
+        assert_eq!(result.usage.as_ref().unwrap().input_tokens, Some(10));
     }
 
     #[test]
     fn process_codex_line_invalid() {
-        let mut parts = Vec::new();
-        let mut usage = None;
-        process_codex_line("not json", &mut parts, &mut usage);
-        assert!(parts.is_empty());
-        assert!(usage.is_none());
+        let mut result = CodexJsonlResult::default();
+        process_codex_line("not json", &mut result);
+        assert!(result.text_parts.is_empty());
+        assert!(result.usage.is_none());
+    }
+
+    #[test]
+    fn process_codex_line_top_level_error() {
+        let line = r#"{"type":"error","message":"You've hit your usage limit for GPT-5.3-Codex-Spark. Switch to another model now, or try again at 10:36 PM."}"#;
+        let mut result = CodexJsonlResult::default();
+        process_codex_line(line, &mut result);
+        assert_eq!(result.errors.len(), 1);
+        assert!(result.errors[0].contains("try again at 10:36 PM"));
+    }
+
+    #[test]
+    fn append_stdout_errors_preserves_existing_stderr() {
+        let mut stderr = "warning".to_string();
+        append_stdout_errors(&mut stderr, &["usage limited".to_string()]);
+        assert_eq!(stderr, "warning\nusage limited");
     }
 
     // --- toml_quote ---
