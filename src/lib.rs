@@ -10,6 +10,7 @@ pub mod sandbox;
 pub mod session;
 pub mod stream;
 pub mod tools;
+pub mod vertex;
 
 pub use message_log::{ChatMessage, MessageLog, ToolCallRecord};
 pub use session::{LogEntry, LogUsage};

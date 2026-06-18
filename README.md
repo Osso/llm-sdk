@@ -1,11 +1,14 @@
 # llm-sdk
 
-Rust library for LLM completions via Claude CLI and OpenRouter API.
+Rust library for LLM completions via Claude CLI and HTTP model APIs.
 
 ## Backends
 
 - **Claude** — wraps the `claude` CLI with builder-pattern config (model, session, system prompt, allowed tools, timeout, sandbox prefix). Parses `stream-json` output for streaming events.
 - **OpenRouter** — HTTP client for the OpenRouter API with multi-turn tool-use loops.
+- **OpenAI** — HTTP client for OpenAI-compatible chat completions.
+- **Anthropic** — HTTP client for Anthropic Messages API.
+- **Vertex** — HTTP client for Vertex AI Gemini `generateContent`.
 
 Both implement the `Backend` trait:
 
@@ -58,6 +61,17 @@ let or = OpenRouter::new("openai/gpt-4.4")
     .tools(ToolSet::standard());
 
 let output = or.complete("List files in src/").await?;
+```
+
+```rust
+use llm_sdk::{Backend, vertex::Vertex};
+
+let vertex = Vertex::new("my-gcp-project", "us-central1", "gemini-2.5-pro")
+    .access_token(access_token)
+    .system_prompt("You are a helpful assistant.");
+
+let output = vertex.complete("Hello").await?;
+println!("{}", output.text);
 ```
 
 ## License
