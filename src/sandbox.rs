@@ -49,8 +49,8 @@ fn canonicalize_or_keep(path: &Path) -> String {
 /// when bwrap mounts a synthetic procfs.
 pub fn developer_prefix(worktree_path: &Path, git_dir: Option<&Path>) -> Vec<String> {
     let worktree = canonicalize_or_keep(worktree_path);
-    let claude_dir = claude_config_dir();
-    let mcp_state = mcp_state_dir();
+    let claude_dir = canonicalize_or_keep(Path::new(&claude_config_dir()));
+    let mcp_state = canonicalize_or_keep(Path::new(&mcp_state_dir()));
     let mut args = developer_base_args(&worktree, &claude_dir, &mcp_state);
 
     if let Some(gd) = git_dir {
@@ -101,8 +101,8 @@ fn sandbox_suffix_args() -> [String; 4] {
 /// Project is mounted read-only at `/repo`.
 pub fn readonly_prefix(project_path: &Path) -> Vec<String> {
     let project = canonicalize_or_keep(project_path);
-    let claude_dir = claude_config_dir();
-    let mcp_state = mcp_state_dir();
+    let claude_dir = canonicalize_or_keep(Path::new(&claude_config_dir()));
+    let mcp_state = canonicalize_or_keep(Path::new(&mcp_state_dir()));
     [
         "bwrap",
         "--ro-bind",
