@@ -239,6 +239,58 @@ fn output_item_function_call_to_parts() {
 }
 
 #[test]
+fn parse_sse_body_reads_output_item_done_when_completed_is_empty() {
+    // Current ChatGPT Codex backend: text arrives in response.output_item.done;
+    // response.completed carries usage but an empty output array.
+    let body = "\
+data: {\"type\":\"response.created\",\"response\":{}}\n\
+data: {\"type\":\"response.output_text.delta\",\"delta\":\"PO\"}\n\
+data: {\"type\":\"response.output_text.delta\",\"delta\":\"NG\"}\n\
+data: {\"type\":\"response.output_item.done\",\"item\":{\"id\":\"msg_1\",\"type\":\"message\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"PONG\",\"annotations\":[]}]}}\n\
+data: {\"type\":\"response.completed\",\"response\":{\"output\":[],\"usage\":{\"input_tokens\":11,\"output_tokens\":7}}}\n";
+
+    let resp = parse_sse_body(body).expect("should parse");
+    let parts = output_items_to_parts(&resp.output);
+    assert_eq!(parts.len(), 1);
+    assert!(matches!(&parts[0], llm_agent::Part::Text(t) if t == "PONG"));
+    let usage = resp.usage.expect("usage present");
+    assert_eq!(usage.input_tokens, 11);
+    assert_eq!(usage.output_tokens, 7);
+}
+
+#[test]
+fn parse_sse_body_falls_back_to_inline_completed_output() {
+    // Older backend shape: full output inlined in response.completed.
+    let body = "\
+data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"hi\"}]}],\"usage\":{\"input_tokens\":1,\"output_tokens\":2}}}\n";
+
+    let resp = parse_sse_body(body).expect("should parse");
+    let parts = output_items_to_parts(&resp.output);
+    assert_eq!(parts.len(), 1);
+    assert!(matches!(&parts[0], llm_agent::Part::Text(t) if t == "hi"));
+}
+
+#[test]
+fn parse_sse_body_errors_without_completed_event() {
+    let body = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"x\"}\n";
+    assert!(parse_sse_body(body).is_err());
+}
+
+#[test]
+fn parse_sse_body_skips_reasoning_items() {
+    // Reasoning items don't match the OutputItem enum and must be ignored.
+    let body = "\
+data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"reasoning\",\"summary\":[]}}\n\
+data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]}}\n\
+data: {\"type\":\"response.completed\",\"response\":{\"output\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n";
+
+    let resp = parse_sse_body(body).expect("should parse");
+    let parts = output_items_to_parts(&resp.output);
+    assert_eq!(parts.len(), 1);
+    assert!(matches!(&parts[0], llm_agent::Part::Text(t) if t == "ok"));
+}
+
+#[test]
 fn append_response_message_records_tool_calls() {
     let dir = temp_dir("codex-msglog");
     let mut log = MessageLog::load(&dir, "codex");

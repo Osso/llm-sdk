@@ -316,28 +316,65 @@ fn write_file_0600(path: &std::path::Path, content: &str) -> Result<(), Error> {
 
 async fn parse_sse_response(resp: reqwest::Response) -> Result<ResponsesApiResponse, Error> {
     let body = resp.text().await.map_err(|e| Error::Parse(e.to_string()))?;
-    for line in body.lines() {
-        let line = line.trim();
-        if !line.starts_with("data: ") {
-            continue;
-        }
-        let data = &line[6..];
-        if let Some(parsed) = try_parse_completed(data) {
-            return Ok(parsed);
-        }
-    }
-    Err(Error::Parse(
-        "no response.completed event in SSE stream".into(),
-    ))
+    parse_sse_body(&body)
 }
 
-fn try_parse_completed(data: &str) -> Option<ResponsesApiResponse> {
-    let v: serde_json::Value = serde_json::from_str(data).ok()?;
-    if v.get("type")?.as_str()? != "response.completed" {
-        return None;
+/// Reassemble the final response from the Codex Responses SSE stream.
+///
+/// The ChatGPT Codex backend delivers each output item in its own
+/// `response.output_item.done` event and ships a terminal `response.completed`
+/// event that carries usage but an empty `output` array. Older backends inlined
+/// the full `output` in `response.completed`, so we still fall back to that.
+fn parse_sse_body(body: &str) -> Result<ResponsesApiResponse, Error> {
+    let mut output: Vec<OutputItem> = Vec::new();
+    let mut usage: Option<ResponsesUsage> = None;
+    let mut completed = false;
+
+    for line in body.lines() {
+        let line = line.trim();
+        let Some(data) = line.strip_prefix("data: ") else {
+            continue;
+        };
+        let Ok(event) = serde_json::from_str::<serde_json::Value>(data) else {
+            continue;
+        };
+        match event.get("type").and_then(serde_json::Value::as_str) {
+            // Each message / function_call item arrives in its own done event.
+            // Non-message items (e.g. reasoning) fail to deserialize and are skipped.
+            Some("response.output_item.done") => {
+                if let Some(item) = event.get("item") {
+                    if let Ok(parsed) = serde_json::from_value::<OutputItem>(item.clone()) {
+                        output.push(parsed);
+                    }
+                }
+            }
+            Some("response.completed") => {
+                completed = true;
+                if let Some(response) = event.get("response") {
+                    usage = response
+                        .get("usage")
+                        .and_then(|u| serde_json::from_value(u.clone()).ok());
+                    // Fallback for older backends that still inline output here.
+                    if output.is_empty() {
+                        if let Some(items) = response
+                            .get("output")
+                            .and_then(|o| serde_json::from_value::<Vec<OutputItem>>(o.clone()).ok())
+                        {
+                            output = items;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
     }
-    let response = v.get("response")?;
-    serde_json::from_value(response.clone()).ok()
+
+    if !completed {
+        return Err(Error::Parse(
+            "no response.completed event in SSE stream".into(),
+        ));
+    }
+    Ok(ResponsesApiResponse { output, usage })
 }
 
 // --- HTTP transport ---
