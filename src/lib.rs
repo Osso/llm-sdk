@@ -52,6 +52,34 @@ impl TokenUsage {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::TokenUsage;
+
+    #[test]
+    fn token_usage_accumulates_all_fields() {
+        let mut usage = TokenUsage {
+            input_tokens: 10,
+            output_tokens: 20,
+            cache_read_input_tokens: 30,
+            cache_creation_input_tokens: 40,
+        };
+        let increment = TokenUsage {
+            input_tokens: 1,
+            output_tokens: 2,
+            cache_read_input_tokens: 3,
+            cache_creation_input_tokens: 4,
+        };
+
+        usage.accumulate(&increment);
+
+        assert_eq!(usage.input_tokens, 11);
+        assert_eq!(usage.output_tokens, 22);
+        assert_eq!(usage.cache_read_input_tokens, 33);
+        assert_eq!(usage.cache_creation_input_tokens, 44);
+    }
+}
+
 /// Errors that can occur during model completion.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
