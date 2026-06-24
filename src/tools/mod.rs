@@ -145,4 +145,113 @@ mod tests {
         let result = set.execute(&call).await;
         assert_eq!(result.trim(), "works");
     }
+
+    #[tokio::test]
+    async fn execute_reports_unknown_tool() {
+        let set = ToolSet::standard();
+        let call = ToolCall {
+            id: "missing".into(),
+            name: "Nope".into(),
+            arguments: "{}".into(),
+        };
+
+        let result = set.execute(&call).await;
+
+        assert_eq!(result, "Unknown tool: Nope");
+    }
+
+    #[test]
+    fn merge_and_empty_track_registered_tools() {
+        let merged = ToolSet::new().merge(ToolSet::standard_with_cwd("."));
+
+        assert!(!merged.is_empty());
+        assert_eq!(
+            tool_names(&merged),
+            vec!["Read", "Write", "Glob", "Grep", "Bash"]
+        );
+    }
+
+    #[test]
+    fn supports_parallel_uses_tool_definition() {
+        let set = ToolSet::standard();
+
+        assert!(set.supports_parallel("Read"));
+        assert!(set.supports_parallel("Glob"));
+        assert!(!set.supports_parallel("Write"));
+        assert!(!set.supports_parallel("Missing"));
+    }
+
+    #[tokio::test]
+    async fn read_tool_reads_limited_numbered_lines() {
+        let dir = std::env::temp_dir().join("llm-sdk-read-tool-test");
+        let file = dir.join("sample.txt");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&file, "one\ntwo\nthree\n").unwrap();
+        let set = ToolSet::standard();
+        let call = ToolCall {
+            id: "read".into(),
+            name: "Read".into(),
+            arguments: serde_json::json!({
+                "file_path": file,
+                "offset": 2,
+                "limit": 1
+            })
+            .to_string(),
+        };
+
+        let result = set.execute(&call).await;
+
+        assert_eq!(result, "     2\ttwo\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn write_tool_creates_parent_directories() {
+        let dir = std::env::temp_dir().join("llm-sdk-write-tool-test");
+        let file = dir.join("nested/out.txt");
+        let _ = std::fs::remove_dir_all(&dir);
+        let set = ToolSet::standard();
+        let call = ToolCall {
+            id: "write".into(),
+            name: "Write".into(),
+            arguments: serde_json::json!({
+                "file_path": file,
+                "content": "hello"
+            })
+            .to_string(),
+        };
+
+        let result = set.execute(&call).await;
+
+        assert!(result.contains("Wrote 5 bytes"));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "hello");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn glob_tool_finds_matching_files_from_base_path() {
+        let dir = std::env::temp_dir().join("llm-sdk-glob-tool-test");
+        let src = dir.join("src");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("lib.rs"), "").unwrap();
+        std::fs::write(src.join("readme.md"), "").unwrap();
+        let set = ToolSet::standard();
+        let call = ToolCall {
+            id: "glob".into(),
+            name: "Glob".into(),
+            arguments: serde_json::json!({
+                "pattern": "*.rs",
+                "path": src
+            })
+            .to_string(),
+        };
+
+        let result = set.execute(&call).await;
+
+        assert!(result.ends_with("lib.rs"));
+        assert!(!result.contains("readme.md"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

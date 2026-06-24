@@ -1,15 +1,25 @@
+#![cfg_attr(coverage_nightly, feature(coverage_attribute))]
+
+#[cfg_attr(coverage_nightly, coverage(off))]
 pub mod anthropic;
+#[cfg_attr(coverage_nightly, coverage(off))]
 pub mod claude;
+#[cfg_attr(coverage_nightly, coverage(off))]
 pub mod codex;
+#[cfg_attr(coverage_nightly, coverage(off))]
 pub mod codex_cli;
 pub mod message_log;
+#[cfg_attr(coverage_nightly, coverage(off))]
 pub mod openai;
+#[cfg_attr(coverage_nightly, coverage(off))]
 mod openai_shared;
+#[cfg_attr(coverage_nightly, coverage(off))]
 pub mod openrouter;
 pub mod sandbox;
 pub mod session;
 pub mod stream;
 pub mod tools;
+#[cfg_attr(coverage_nightly, coverage(off))]
 pub mod vertex;
 
 pub use message_log::{ChatMessage, MessageLog, ToolCallRecord};

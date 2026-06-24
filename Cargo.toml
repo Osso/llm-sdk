@@ -20,3 +20,6 @@ tracing = "0.1"
 which = "7"
 dirs = "6"
 llm-agent = { path = "../llm-agent" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(coverage_nightly)'] }

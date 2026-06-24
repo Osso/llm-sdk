@@ -421,6 +421,65 @@ mod tests {
     }
 
     #[test]
+    fn store_helpers_use_data_dir_and_keyed_logs() {
+        let dir = std::env::temp_dir().join("llm-sdk-test-store-helpers");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let store = SessionStore::load(dir.clone());
+        assert_eq!(store.data_dir(), dir);
+
+        let mut log = store.message_log("chat");
+        log.push(crate::message_log::ChatMessage {
+            role: "user".into(),
+            content: Some("hello".into()),
+            tool_calls: None,
+            tool_call_id: None,
+            timestamp: now_utc(),
+        });
+        let log_path = dir.join("message_logs/chat.json");
+        assert!(log_path.exists());
+
+        store.remove_message_log("chat");
+        assert!(!log_path.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remove_persists_deleted_session_key() {
+        let dir = std::env::temp_dir().join("llm-sdk-test-remove-session");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let store = SessionStore::load(dir.clone());
+        let mut session = store.session("stale");
+        session.created = true;
+        session.persist();
+        store.remove("stale");
+
+        let reloaded = SessionStore::load(dir.clone());
+        assert!(!reloaded.session("stale").created);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_ignores_invalid_session_files() {
+        let dir = std::env::temp_dir().join("llm-sdk-test-invalid-sessions");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("sessions.json"), "not json").unwrap();
+
+        let store = SessionStore::load(dir.clone());
+        assert!(!store.session("missing").created);
+
+        std::fs::write(dir.join("sessions.json"), "[]").unwrap();
+        let store = SessionStore::load(dir.clone());
+        assert!(!store.session("missing").created);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn session_reset() {
         let dir = std::env::temp_dir().join("llm-sdk-test-reset");
         let _ = std::fs::remove_dir_all(&dir);
