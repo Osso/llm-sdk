@@ -16,6 +16,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Checkout path dependencies
+        run: |
+          git clone --depth 1 https://github.com/Osso/llm-agent ../llm-agent
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
