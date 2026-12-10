@@ -82,16 +82,31 @@ impl CodexCli {
     }
 
     pub(crate) fn build_command(&self, _prompt: &str) -> Command {
-        let mut cmd = if self.command_prefix.is_empty() {
-            Command::new(&self.binary)
-        } else {
-            let mut c = Command::new(&self.command_prefix[0]);
-            for arg in &self.command_prefix[1..] {
-                c.arg(arg);
-            }
-            c.arg(&self.binary);
-            c
+        let mut cmd = self.new_base_command();
+        self.add_config_overrides(&mut cmd);
+        self.add_exec_args(&mut cmd);
+        self.configure_process(&mut cmd);
+        // Pass prompt via stdin to avoid shell argument length limits
+        cmd.arg("-");
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        cmd
+    }
+
+    /// Codex binary, run through `command_prefix` when one is set.
+    fn new_base_command(&self) -> Command {
+        let Some((program, prefix_args)) = self.command_prefix.split_first() else {
+            return Command::new(&self.binary);
         };
+        let mut cmd = Command::new(program);
+        cmd.args(prefix_args);
+        cmd.arg(&self.binary);
+        cmd
+    }
+
+    /// `-c key=value` overrides: developer instructions first, then extra config.
+    fn add_config_overrides(&self, cmd: &mut Command) {
         if let Some(ref instructions) = self.developer_instructions {
             cmd.arg("-c");
             cmd.arg(format!(
@@ -103,6 +118,9 @@ impl CodexCli {
             cmd.arg("-c");
             cmd.arg(kv);
         }
+    }
+
+    fn add_exec_args(&self, cmd: &mut Command) {
         cmd.arg("exec");
         cmd.arg("--json");
         cmd.arg("--ephemeral");
@@ -111,10 +129,14 @@ impl CodexCli {
         if let Some(ref m) = self.model {
             cmd.arg("--model").arg(m);
         }
-        if let Some(ref dir) = self.working_dir {
-            if self.command_prefix.is_empty() {
-                cmd.current_dir(dir);
-            }
+    }
+
+    /// Working directory and environment for the spawned process.
+    fn configure_process(&self, cmd: &mut Command) {
+        if self.command_prefix.is_empty()
+            && let Some(ref dir) = self.working_dir
+        {
+            cmd.current_dir(dir);
         }
         if let Some(ref home) = self.codex_home {
             cmd.env("CODEX_HOME", home);
@@ -122,12 +144,6 @@ impl CodexCli {
         // Prevent nesting detection from Claude Code or other harnesses
         cmd.env_remove("CLAUDECODE");
         cmd.env_remove("CLAUDE_CODE_ENTRYPOINT");
-        // Pass prompt via stdin to avoid shell argument length limits
-        cmd.arg("-");
-        cmd.stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        cmd
     }
 
     /// Run a completion with an event sink that receives each raw JSON line.

@@ -326,55 +326,74 @@ async fn parse_sse_response(resp: reqwest::Response) -> Result<ResponsesApiRespo
 /// event that carries usage but an empty `output` array. Older backends inlined
 /// the full `output` in `response.completed`, so we still fall back to that.
 fn parse_sse_body(body: &str) -> Result<ResponsesApiResponse, Error> {
-    let mut output: Vec<OutputItem> = Vec::new();
-    let mut usage: Option<ResponsesUsage> = None;
-    let mut completed = false;
+    let mut stream = SseStream::default();
+    for event in body.lines().filter_map(parse_sse_data_line) {
+        stream.apply_event(&event);
+    }
+    stream.finish()
+}
 
-    for line in body.lines() {
-        let line = line.trim();
-        let Some(data) = line.strip_prefix("data: ") else {
-            continue;
-        };
-        let Ok(event) = serde_json::from_str::<serde_json::Value>(data) else {
-            continue;
-        };
+/// Parse one `data: <json>` SSE line; other lines and invalid JSON yield `None`.
+fn parse_sse_data_line(line: &str) -> Option<serde_json::Value> {
+    let data = line.trim().strip_prefix("data: ")?;
+    serde_json::from_str(data).ok()
+}
+
+/// Response state accumulated from SSE events in stream order.
+#[derive(Default)]
+struct SseStream {
+    output: Vec<OutputItem>,
+    usage: Option<ResponsesUsage>,
+    completed: bool,
+}
+
+impl SseStream {
+    fn apply_event(&mut self, event: &serde_json::Value) {
         match event.get("type").and_then(serde_json::Value::as_str) {
-            // Each message / function_call item arrives in its own done event.
-            // Non-message items (e.g. reasoning) fail to deserialize and are skipped.
-            Some("response.output_item.done") => {
-                if let Some(item) = event.get("item") {
-                    if let Ok(parsed) = serde_json::from_value::<OutputItem>(item.clone()) {
-                        output.push(parsed);
-                    }
-                }
-            }
-            Some("response.completed") => {
-                completed = true;
-                if let Some(response) = event.get("response") {
-                    usage = response
-                        .get("usage")
-                        .and_then(|u| serde_json::from_value(u.clone()).ok());
-                    // Fallback for older backends that still inline output here.
-                    if output.is_empty() {
-                        if let Some(items) = response
-                            .get("output")
-                            .and_then(|o| serde_json::from_value::<Vec<OutputItem>>(o.clone()).ok())
-                        {
-                            output = items;
-                        }
-                    }
-                }
-            }
+            Some("response.output_item.done") => self.push_output_item(event),
+            Some("response.completed") => self.apply_completed(event),
             _ => {}
         }
     }
 
-    if !completed {
-        return Err(Error::Parse(
-            "no response.completed event in SSE stream".into(),
-        ));
+    /// Each message / function_call item arrives in its own done event.
+    /// Non-message items (e.g. reasoning) fail to deserialize and are skipped.
+    fn push_output_item(&mut self, event: &serde_json::Value) {
+        let parsed = event
+            .get("item")
+            .and_then(|item| serde_json::from_value::<OutputItem>(item.clone()).ok());
+        self.output.extend(parsed);
     }
-    Ok(ResponsesApiResponse { output, usage })
+
+    fn apply_completed(&mut self, event: &serde_json::Value) {
+        self.completed = true;
+        let Some(response) = event.get("response") else {
+            return;
+        };
+        self.usage = response
+            .get("usage")
+            .and_then(|u| serde_json::from_value(u.clone()).ok());
+        // Fallback for older backends that still inline output here.
+        if self.output.is_empty()
+            && let Some(items) = response
+                .get("output")
+                .and_then(|o| serde_json::from_value::<Vec<OutputItem>>(o.clone()).ok())
+        {
+            self.output = items;
+        }
+    }
+
+    fn finish(self) -> Result<ResponsesApiResponse, Error> {
+        if !self.completed {
+            return Err(Error::Parse(
+                "no response.completed event in SSE stream".into(),
+            ));
+        }
+        Ok(ResponsesApiResponse {
+            output: self.output,
+            usage: self.usage,
+        })
+    }
 }
 
 // --- HTTP transport ---
