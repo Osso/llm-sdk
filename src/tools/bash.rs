@@ -76,6 +76,41 @@ fn format_output(output: std::process::Output) -> String {
     }
 }
 
+#[async_trait::async_trait]
+impl ToolDef for BashTool {
+    fn definition(&self) -> Tool {
+        Tool {
+            name: "Bash".into(),
+            description: "Execute a bash command and return its output.".into(),
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "command": { "type": "string", "description": "The bash command to execute" },
+                    "timeout": { "type": "number", "description": "Timeout in seconds (default 120)" }
+                },
+                "required": ["command"]
+            }),
+        }
+    }
+
+    async fn execute(&self, arguments: &str) -> String {
+        let args: Args = match serde_json::from_str(arguments) {
+            Ok(a) => a,
+            Err(e) => return format!("Invalid arguments: {e}"),
+        };
+        let child = match self.build_command(&args.command).spawn() {
+            Ok(c) => c,
+            Err(e) => return format!("Failed to spawn: {e}"),
+        };
+        let timeout = Duration::from_secs(args.timeout.unwrap_or(120));
+        match tokio::time::timeout(timeout, child.wait_with_output()).await {
+            Ok(Ok(output)) => format_output(output),
+            Ok(Err(e)) => format!("Process error: {e}"),
+            Err(_) => "Command timed out".into(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -136,40 +171,5 @@ mod tests {
         let tool = BashTool::new().with_command_prefix(vec!["env".into(), "--".into()]);
         let result = tool.execute(r#"{"command": "echo sandboxed"}"#).await;
         assert_eq!(result.trim(), "sandboxed");
-    }
-}
-
-#[async_trait::async_trait]
-impl ToolDef for BashTool {
-    fn definition(&self) -> Tool {
-        Tool {
-            name: "Bash".into(),
-            description: "Execute a bash command and return its output.".into(),
-            parameters: serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "command": { "type": "string", "description": "The bash command to execute" },
-                    "timeout": { "type": "number", "description": "Timeout in seconds (default 120)" }
-                },
-                "required": ["command"]
-            }),
-        }
-    }
-
-    async fn execute(&self, arguments: &str) -> String {
-        let args: Args = match serde_json::from_str(arguments) {
-            Ok(a) => a,
-            Err(e) => return format!("Invalid arguments: {e}"),
-        };
-        let child = match self.build_command(&args.command).spawn() {
-            Ok(c) => c,
-            Err(e) => return format!("Failed to spawn: {e}"),
-        };
-        let timeout = Duration::from_secs(args.timeout.unwrap_or(120));
-        match tokio::time::timeout(timeout, child.wait_with_output()).await {
-            Ok(Ok(output)) => format_output(output),
-            Ok(Err(e)) => format!("Process error: {e}"),
-            Err(_) => "Command timed out".into(),
-        }
     }
 }

@@ -288,11 +288,11 @@ fn civil_from_days(days: i64) -> (i32, u32, u32) {
 
 /// Append a `LogEntry` as a JSONL line to `{data_dir}/logs/{key}.jsonl`.
 pub fn append_log(data_dir: &Path, key: &str, entry: &LogEntry) {
-    if let Some(mut file) = open_log_file(data_dir, key) {
-        if let Ok(json) = serde_json::to_string(entry) {
-            use std::io::Write;
-            let _ = writeln!(file, "{json}");
-        }
+    if let Some(mut file) = open_log_file(data_dir, key)
+        && let Ok(json) = serde_json::to_string(entry)
+    {
+        use std::io::Write;
+        let _ = writeln!(file, "{json}");
     }
 }
 

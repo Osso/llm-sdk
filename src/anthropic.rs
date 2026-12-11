@@ -171,10 +171,10 @@ fn agent_messages_to_anthropic(
 
 fn build_assistant_message(msg: &llm_agent::ChatMessage) -> ApiMessage {
     let mut blocks: Vec<ContentBlock> = Vec::new();
-    if let Some(text) = &msg.content {
-        if !text.is_empty() {
-            blocks.push(ContentBlock::Text { text: text.clone() });
-        }
+    if let Some(text) = &msg.content
+        && !text.is_empty()
+    {
+        blocks.push(ContentBlock::Text { text: text.clone() });
     }
     if let Some(tool_calls) = &msg.tool_calls {
         for tc in tool_calls {
@@ -199,13 +199,12 @@ fn append_tool_result(api_messages: &mut Vec<ApiMessage>, msg: &llm_agent::ChatM
         content: msg.content.clone().unwrap_or_default(),
     };
     // Batch consecutive tool results into the last user message if it already holds tool results.
-    if let Some(last) = api_messages.last_mut() {
-        if last.role == "user" {
-            if let MessageContent::Blocks(ref mut blocks) = last.content {
-                blocks.push(block);
-                return;
-            }
-        }
+    if let Some(last) = api_messages.last_mut()
+        && last.role == "user"
+        && let MessageContent::Blocks(ref mut blocks) = last.content
+    {
+        blocks.push(block);
+        return;
     }
     api_messages.push(ApiMessage {
         role: "user".into(),
@@ -245,7 +244,7 @@ impl Anthropic {
             max_tokens: self.max_tokens,
             system,
             messages,
-            tools: tools.and_then(|t| if t.is_empty() { None } else { Some(t) }),
+            tools: tools.filter(|t| !t.is_empty()),
         };
         self.client
             .post(API_URL)

@@ -206,13 +206,13 @@ fn remember_tool_names(
 }
 
 fn push_text_part(parts: &mut Vec<Part>, text: Option<&str>) {
-    if let Some(text) = text {
-        if !text.is_empty() {
-            parts.push(Part {
-                text: Some(text.to_string()),
-                ..Default::default()
-            });
-        }
+    if let Some(text) = text
+        && !text.is_empty()
+    {
+        parts.push(Part {
+            text: Some(text.to_string()),
+            ..Default::default()
+        });
     }
 }
 
@@ -342,10 +342,10 @@ fn parse_api_response(
 }
 
 fn vertex_part_to_agent(part: Part) -> Option<llm_agent::Part> {
-    if let Some(text) = part.text {
-        if !text.is_empty() {
-            return Some(llm_agent::Part::Text(text));
-        }
+    if let Some(text) = part.text
+        && !text.is_empty()
+    {
+        return Some(llm_agent::Part::Text(text));
     }
     part.function_call
         .map(|call| llm_agent::Part::ToolUse(function_call_to_agent(call)))

@@ -230,10 +230,10 @@ impl Codex {
         let mut tokens = match self.read_auth_file() {
             Ok(tokens) => tokens,
             Err(err) => {
-                if let Some(ref t) = cached {
-                    if !is_expired(t) {
-                        return Ok(t.clone());
-                    }
+                if let Some(ref t) = cached
+                    && !is_expired(t)
+                {
+                    return Ok(t.clone());
                 }
                 return Err(err);
             }

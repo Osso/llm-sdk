@@ -33,10 +33,10 @@ impl ToolDef for WriteTool {
             Err(e) => return format!("Invalid arguments: {e}"),
         };
         let path = Path::new(&args.file_path);
-        if let Some(parent) = path.parent() {
-            if let Err(e) = std::fs::create_dir_all(parent) {
-                return format!("Error creating directories: {e}");
-            }
+        if let Some(parent) = path.parent()
+            && let Err(e) = std::fs::create_dir_all(parent)
+        {
+            return format!("Error creating directories: {e}");
         }
         match std::fs::write(path, &args.content) {
             Ok(()) => format!("Wrote {} bytes to {}", args.content.len(), args.file_path),

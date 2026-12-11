@@ -157,10 +157,10 @@ pub(crate) fn parse_chat_response(
         reasoning_tokens: 0,
     };
     let mut parts = Vec::new();
-    if let Some(text) = choice.message.content {
-        if !text.is_empty() {
-            parts.push(llm_agent::Part::Text(text));
-        }
+    if let Some(text) = choice.message.content
+        && !text.is_empty()
+    {
+        parts.push(llm_agent::Part::Text(text));
     }
     let finish_reason = if tool_calls.is_empty() {
         "stop".to_string()

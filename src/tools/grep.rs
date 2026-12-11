@@ -91,12 +91,12 @@ fn search_file(re: &regex::Regex, path: &std::path::Path, matches: &mut Vec<Stri
     };
     let reader = BufReader::new(file);
     for (i, line) in reader.lines().enumerate() {
-        if let Ok(line) = line {
-            if re.is_match(&line) {
-                matches.push(format!("{}:{}:{}", path.display(), i + 1, line));
-                if matches.len() >= 50 {
-                    return;
-                }
+        if let Ok(line) = line
+            && re.is_match(&line)
+        {
+            matches.push(format!("{}:{}:{}", path.display(), i + 1, line));
+            if matches.len() >= 50 {
+                return;
             }
         }
     }

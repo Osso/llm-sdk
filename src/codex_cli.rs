@@ -347,10 +347,10 @@ fn process_codex_line(line: &str, result: &mut CodexJsonlResult) {
                 if let Some(text) = item.text {
                     result.text_parts.push(text);
                 }
-            } else if item.item_type.as_deref() == Some("error") {
-                if let Some(message) = item.message {
-                    result.errors.push(message);
-                }
+            } else if item.item_type.as_deref() == Some("error")
+                && let Some(message) = item.message
+            {
+                result.errors.push(message);
             }
         }
         CodexEvent::TurnFailed { error: Some(error) } => {

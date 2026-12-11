@@ -34,13 +34,13 @@ pub(super) fn chat_message_to_input(msg: &llm_agent::ChatMessage) -> Vec<InputIt
 
 fn assistant_msg_to_input(msg: &llm_agent::ChatMessage) -> Vec<InputItem> {
     let mut items = Vec::new();
-    if let Some(ref text) = msg.content {
-        if !text.is_empty() {
-            items.push(InputItem::Message {
-                role: "assistant".into(),
-                content: text.clone(),
-            });
-        }
+    if let Some(ref text) = msg.content
+        && !text.is_empty()
+    {
+        items.push(InputItem::Message {
+            role: "assistant".into(),
+            content: text.clone(),
+        });
     }
     if let Some(ref tcs) = msg.tool_calls {
         for tc in tcs {

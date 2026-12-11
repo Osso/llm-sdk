@@ -43,7 +43,7 @@ impl ToolSet {
         Self { tools: Vec::new() }
     }
 
-    pub fn add(mut self, tool: impl ToolDef + 'static) -> Self {
+    pub fn with_tool(mut self, tool: impl ToolDef + 'static) -> Self {
         self.tools.push(Arc::new(tool));
         self
     }
@@ -51,31 +51,31 @@ impl ToolSet {
     /// Standard set: Read + Write + Glob + Grep + Bash.
     pub fn standard() -> Self {
         Self::new()
-            .add(read::ReadTool)
-            .add(write::WriteTool)
-            .add(glob::GlobTool)
-            .add(grep::GrepTool)
-            .add(bash::BashTool::new())
+            .with_tool(read::ReadTool)
+            .with_tool(write::WriteTool)
+            .with_tool(glob::GlobTool)
+            .with_tool(grep::GrepTool)
+            .with_tool(bash::BashTool::new())
     }
 
     /// Standard set with Bash working directory set.
     pub fn standard_with_cwd(cwd: impl Into<std::path::PathBuf>) -> Self {
         Self::new()
-            .add(read::ReadTool)
-            .add(write::WriteTool)
-            .add(glob::GlobTool)
-            .add(grep::GrepTool)
-            .add(bash::BashTool::new().with_working_dir(cwd))
+            .with_tool(read::ReadTool)
+            .with_tool(write::WriteTool)
+            .with_tool(glob::GlobTool)
+            .with_tool(grep::GrepTool)
+            .with_tool(bash::BashTool::new().with_working_dir(cwd))
     }
 
     /// Standard set with Bash sandboxed via a command prefix (e.g. bwrap).
     pub fn standard_sandboxed(command_prefix: Vec<String>) -> Self {
         Self::new()
-            .add(read::ReadTool)
-            .add(write::WriteTool)
-            .add(glob::GlobTool)
-            .add(grep::GrepTool)
-            .add(bash::BashTool::new().with_command_prefix(command_prefix))
+            .with_tool(read::ReadTool)
+            .with_tool(write::WriteTool)
+            .with_tool(glob::GlobTool)
+            .with_tool(grep::GrepTool)
+            .with_tool(bash::BashTool::new().with_command_prefix(command_prefix))
     }
 
     pub fn definitions(&self) -> Vec<Tool> {
@@ -107,6 +107,12 @@ impl ToolSet {
 
     pub fn is_empty(&self) -> bool {
         self.tools.is_empty()
+    }
+}
+
+impl Default for ToolSet {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
